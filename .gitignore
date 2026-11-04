@@ -1,0 +1,14 @@
+.env
+.env.*
+!.env.example
+credentials.json
+token.json
+*.db
+*.sqlite3
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.vscode/
+*.log
+.DS_Store
