@@ -21,19 +21,38 @@ class Settings(BaseSettings):
     owner_whatsapp_number: str = Field(
         validation_alias="OWNER_WHATSAPP_NUMBER", min_length=1
     )
-    whatsapp_token: SecretStr = Field(validation_alias="WHATSAPP_TOKEN")
+    whatsapp_token: SecretStr = Field(validation_alias="WHATSAPP_TOKEN", min_length=1)
     whatsapp_phone_number_id: str = Field(
         validation_alias="WHATSAPP_PHONE_NUMBER_ID", min_length=1
     )
-    whatsapp_verify_token: SecretStr = Field(validation_alias="WHATSAPP_VERIFY_TOKEN")
-    whatsapp_app_secret: SecretStr = Field(validation_alias="WHATSAPP_APP_SECRET")
-    cron_secret: SecretStr = Field(validation_alias="CRON_SECRET")
-    fernet_key: SecretStr = Field(validation_alias="FERNET_KEY")
+    whatsapp_verify_token: SecretStr = Field(
+        validation_alias="WHATSAPP_VERIFY_TOKEN", min_length=1
+    )
+    whatsapp_app_secret: SecretStr = Field(
+        validation_alias="WHATSAPP_APP_SECRET", min_length=1
+    )
+    cron_secret: SecretStr = Field(validation_alias="CRON_SECRET", min_length=1)
+    fernet_key: SecretStr = Field(validation_alias="FERNET_KEY", min_length=1)
     gmail_credentials_path: Path = Field(validation_alias="GMAIL_CREDENTIALS_PATH")
     dry_run: bool = Field(default=True, validation_alias="DRY_RUN")
     max_sends_per_day: int = Field(
         default=10, validation_alias="MAX_SENDS_PER_DAY", gt=0
     )
+
+    @field_validator(
+        "gemini_api_key",
+        "whatsapp_token",
+        "whatsapp_verify_token",
+        "whatsapp_app_secret",
+        "cron_secret",
+        "fernet_key",
+        mode="before",
+    )
+    @classmethod
+    def validate_secret_is_non_empty(cls, value: str) -> str:
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError("secret must not be empty")
+        return value
 
     @field_validator("database_url")
     @classmethod

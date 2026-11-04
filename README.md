@@ -29,6 +29,10 @@ The project expects Python 3.12 or newer, PowerShell, and the checked-in depende
 
 Configuration is loaded through Pydantic Settings. The application does not print or log secret values. `GEMINI_MODEL` remains configurable through the environment and is never hardcoded.
 
+## Render deployment
+
+When deploying to Render, set the `PYTHON_VERSION` environment variable to match the Python version shown by your local preflight check. This keeps the server build on the same Python version as local development.
+
 ## Initial setup history
 
 1. Verified local prerequisites with `python --version` and `git --version`.
