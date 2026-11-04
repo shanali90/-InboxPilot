@@ -38,6 +38,15 @@ class Settings(BaseSettings):
     max_sends_per_day: int = Field(
         default=10, validation_alias="MAX_SENDS_PER_DAY", gt=0
     )
+    gemini_requests_per_minute: int = Field(
+        default=10, validation_alias="GEMINI_REQUESTS_PER_MINUTE", gt=0
+    )
+    gemini_max_text_length: int = Field(
+        default=12_000, validation_alias="GEMINI_MAX_TEXT_LENGTH", gt=0
+    )
+    gemini_timeout_seconds: float = Field(
+        default=30, validation_alias="GEMINI_TIMEOUT_SECONDS", gt=0
+    )
 
     @field_validator(
         "gemini_api_key",

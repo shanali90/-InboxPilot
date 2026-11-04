@@ -29,6 +29,16 @@ The project expects Python 3.12 or newer, PowerShell, and the checked-in depende
 
 Configuration is loaded through Pydantic Settings. The application does not print or log secret values. `GEMINI_MODEL` remains configurable through the environment and is never hardcoded.
 
+## Classification demo
+
+The read-only demo fetches the ten newest messages, redacts prompt input, applies the
+deterministic security filter, and classifies the remaining messages with validated Gemini
+JSON. `DRY_RUN` is enforced for the demo, so it does not archive, label, or send mail.
+
+```powershell
+.venv\Scripts\python.exe scripts\classify_demo.py
+```
+
 ## Render deployment
 
 When deploying to Render, set the `PYTHON_VERSION` environment variable to match the Python version shown by your local preflight check. This keeps the server build on the same Python version as local development.

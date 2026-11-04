@@ -16,6 +16,8 @@ class ParsedMessage:
     snippet: str
     message_id_header: str | None
     references_header: str | None
+    list_unsubscribe: str | None = None
+    precedence: str | None = None
 
 
 def _header(message: dict, name: str) -> str:
@@ -49,6 +51,8 @@ def parse_message(message: dict, max_body_chars: int = 100_000) -> ParsedMessage
         snippet=message.get("snippet", ""),
         message_id_header=_header(message, "Message-ID") or None,
         references_header=_header(message, "References") or None,
+        list_unsubscribe=_header(message, "List-Unsubscribe") or None,
+        precedence=_header(message, "Precedence") or None,
     )
 
 

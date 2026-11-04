@@ -13,3 +13,4 @@ __pycache__/
 *.log
 .DS_Store
 encrypted_token.bin
+demo_out.txt

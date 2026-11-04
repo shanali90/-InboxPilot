@@ -1,6 +1,6 @@
 from collections.abc import Generator
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from app.config import get_settings
@@ -23,6 +23,24 @@ engine = create_engine(
     **_engine_kwargs(settings.database_url),
 )
 SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+
+
+def ensure_schema() -> None:
+    """Create tables and add columns introduced after an existing installation."""
+
+    Base.metadata.create_all(engine)
+    columns = {column["name"] for column in inspect(engine).get_columns("emails")}
+    with engine.begin() as connection:
+        if "classification_failure_reason" not in columns:
+            connection.execute(
+                text("ALTER TABLE emails ADD COLUMN classification_failure_reason VARCHAR(32)")
+            )
+        if "list_unsubscribe" not in columns:
+            connection.execute(text("ALTER TABLE emails ADD COLUMN list_unsubscribe TEXT"))
+        if "precedence" not in columns:
+            connection.execute(text("ALTER TABLE emails ADD COLUMN precedence VARCHAR(32)"))
+        if "sensitive_rule" not in columns:
+            connection.execute(text("ALTER TABLE emails ADD COLUMN sensitive_rule VARCHAR(64)"))
 
 
 def get_db() -> Generator[Session, None, None]:
