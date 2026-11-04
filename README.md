@@ -1,8 +1,35 @@
 # InboxPilot
 
-InboxPilot is a Python backend starter focused on secure environment setup, dependency management, and health-check validation so development can begin from a clean, reproducible baseline.
+InboxPilot is a Python backend for an email assistant that manages Gmail and communicates through WhatsApp. Phase 1 provides validated configuration, SQLAlchemy persistence models, and a health check.
 
-## Setup steps performed
+## Windows development setup
+
+The project expects Python 3.12 or newer, PowerShell, and the checked-in dependency pins.
+
+1. Copy `.env.example` to `.env` and fill in each value. Do not commit `.env`.
+2. Install dependencies into the existing virtual environment:
+
+   ```powershell
+   .venv\Scripts\python.exe -m pip install -r requirements.txt
+   ```
+
+3. Run the test suite:
+
+   ```powershell
+   .venv\Scripts\python.exe -m pytest
+   ```
+
+4. Start the development server:
+
+   ```powershell
+   .venv\Scripts\python.exe -m uvicorn app.main:app --reload
+   ```
+
+5. Check `http://127.0.0.1:8000/health`.
+
+Configuration is loaded through Pydantic Settings. The application does not print or log secret values. `GEMINI_MODEL` remains configurable through the environment and is never hardcoded.
+
+## Initial setup history
 
 1. Verified local prerequisites with `python --version` and `git --version`.
 2. Created `.gitignore` first with environment, credential, cache, venv, and log exclusions.
@@ -13,5 +40,5 @@ InboxPilot is a Python backend starter focused on secure environment setup, depe
    - `app/main.py` with a FastAPI app and `/health` endpoint.
    - `tests/test_health.py` with a health endpoint test.
    - `.env.example` with documented variable placeholders.
-7. Verified setup by running tests and checking that `/health` responds when running Uvicorn.
-8. Confirmed ignored sensitive/runtime paths remain untracked and prepared the initial commit.
+7. Added Phase 1 settings validation and SQLAlchemy models for emails, categories, drafts, processed events, and application state.
+8. Added pytest configuration and tests for settings validation, model creation, and relationships.
