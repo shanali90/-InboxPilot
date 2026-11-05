@@ -1,6 +1,43 @@
 # InboxPilot
 
-InboxPilot is a Python backend for an email assistant that manages Gmail and communicates through WhatsApp. Phase 1 provides validated configuration, SQLAlchemy persistence models, and a health check.
+InboxPilot is a self-hosted Python email assistant that classifies Gmail,
+communicates with its owner through WhatsApp, and keeps high-risk actions behind
+explicit approval. `DRY_RUN=true` is the default.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    Gmail --> Poll["/cron/poll"]
+    Poll --> Classifier["Safety filter + categorizer"]
+    Classifier --> DB[(SQLite/PostgreSQL)]
+    DB --> Bot["WhatsApp conversation router"]
+    Bot --> WhatsApp["Meta WhatsApp Cloud API"]
+    Bot --> Gmail
+```
+
+## Features
+
+- Gmail history polling with fallback, classification, archive decisions, and idempotency.
+- Owner-only signed WhatsApp webhook with paginated menus and 24-hour outbox handling.
+- Redacted, prompt-injection-resistant reply drafts with hash, recipient, and thread locks.
+- Dry-run approvals, pause kill switch, send caps, secret scanning, and local simulators.
+
+## Security design
+
+Webhook signatures and owner normalization are checked before processing. Sensitive
+emails are handled deterministically and never sent to Gemini. Email text is
+delimited and redacted before prompts. Draft approval re-fetches the Gmail message,
+checks its original recipient and thread, hashes the exact draft, and respects
+no-reply, mailing-list, auto-submitted, pause, and dry-run safeguards. OAuth refresh
+tokens are encrypted at rest; credentials and environment files are ignored.
+
+## Limitations and future work
+
+This project currently targets one owner and WhatsApp; Telegram is not implemented.
+Gmail and Gemini access still require operator-managed OAuth/API credentials, and
+the UI is intentionally minimal. Future work includes richer audit events, a
+Telegram adapter, deployment templates, and broader provider-level integration tests.
 
 ## Windows development setup
 

@@ -76,7 +76,10 @@ async def process_payload(payload: dict[str, Any], settings: Settings | None = N
         with SessionLocal() as db:
             for event in extract_events(payload):
                 if not _is_owner(event.sender, settings.owner_whatsapp_number):
-                    logger.info("Ignored non-owner WhatsApp sender hash=%s", _sender_hash(event.sender))
+                    logger.info(
+                        "Ignored non-owner WhatsApp sender hash=%s",
+                        _sender_hash(event.sender, settings),
+                    )
                     continue
                 if not _claim_event(db, event.message_id):
                     continue
@@ -214,5 +217,10 @@ def _is_owner(sender: str, owner: str) -> bool:
     return _normalize_number(sender) == _normalize_number(owner)
 
 
-def _sender_hash(sender: str) -> str:
-    return hashlib.sha256(_normalize_number(sender).encode()).hexdigest()[:16]
+def _sender_hash(sender: str, settings: Settings | None = None) -> str:
+    settings = settings or get_settings()
+    return hmac.new(
+        settings.whatsapp_app_secret.get_secret_value().encode(),
+        _normalize_number(sender).encode(),
+        hashlib.sha256,
+    ).hexdigest()[:16]

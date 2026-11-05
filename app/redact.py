@@ -14,6 +14,12 @@ _PASSWORD = re.compile(
 )
 _LONG_ID = re.compile(r"(?<!\d)\d{9,}(?!\d)")
 _URL = re.compile(r"https?://[^\s<>\"]+", re.IGNORECASE)
+_BEARER = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]{12,}")
+_JWT = re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b")
+_KEY_ASSIGNMENT = re.compile(
+    r"(?i)\b(?:api[_-]?key|access[_-]?token|client[_-]?secret|authorization)\b"
+    r"(\s*[:=]\s*)([A-Za-z0-9._~+/=-]{12,})"
+)
 
 
 def _redact_url(match: re.Match[str]) -> str:
@@ -34,6 +40,9 @@ def redact_text(text: str | None) -> str:
 
     value = text or ""
     value = _URL.sub(_redact_url, value)
+    value = _BEARER.sub("Bearer [REDACTED_TOKEN]", value)
+    value = _JWT.sub("[REDACTED_TOKEN]", value)
+    value = _KEY_ASSIGNMENT.sub(r"\1[REDACTED_TOKEN]", value)
     value = _PASSWORD.sub("[REDACTED_PASSWORD]", value)
     value = _OTP_CONTEXT.sub(r"\1[REDACTED_CODE]", value)
     value = _OTP_REVERSE.sub("[REDACTED_CODE] is your code", value)
