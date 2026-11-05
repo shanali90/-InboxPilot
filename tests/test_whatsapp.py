@@ -4,7 +4,7 @@ import json
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from httpx import ASGITransport, AsyncClient
+from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
@@ -95,24 +95,37 @@ def test_signature_and_verification() -> None:
     from app.whatsapp.webhook import get_settings
 
     app.dependency_overrides[get_settings] = settings
-    body = json.dumps({"entry": []}).encode()
-    signature = hmac.new(b"secret", body, hashlib.sha256).hexdigest()
+    try:
+        client = TestClient(app)
+        response = client.get(
+            "/webhook/whatsapp",
+            params={
+                "hub.mode": "subscribe",
+                "hub.verify_token": "verify",
+                "hub.challenge": "12345",
+            },
+        )
+        assert response.status_code == 200
+        assert response.text == "12345"
+        assert response.headers["content-type"] == "text/plain; charset=utf-8"
 
-    async def run() -> None:
-        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-            response = await client.get(
-                "/webhook/whatsapp",
-                params={"hub.mode": "subscribe", "hub.verify_token": "wrong", "hub.challenge": "x"},
-            )
-            assert response.status_code == 403
-            response = await client.post(
-                "/webhook/whatsapp",
-                content=body,
-                headers={"X-Hub-Signature-256": f"sha256={signature}"},
-            )
-            assert response.status_code == 200
+        response = client.get(
+            "/webhook/whatsapp",
+            params={
+                "hub.mode": "subscribe",
+                "hub.verify_token": "wrong",
+                "hub.challenge": "12345",
+            },
+        )
+        assert response.status_code == 403
 
-    import asyncio
-
-    asyncio.run(run())
-    app.dependency_overrides.clear()
+        body = json.dumps({"entry": []}).encode()
+        signature = hmac.new(b"secret", body, hashlib.sha256).hexdigest()
+        response = client.post(
+            "/webhook/whatsapp",
+            content=body,
+            headers={"X-Hub-Signature-256": f"sha256={signature}"},
+        )
+        assert response.status_code == 200
+    finally:
+        app.dependency_overrides.clear()

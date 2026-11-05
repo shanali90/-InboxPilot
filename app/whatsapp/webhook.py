@@ -9,7 +9,8 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
+from fastapi.responses import PlainTextResponse
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -34,14 +35,24 @@ class IncomingEvent:
 
 
 @router.get("/webhook/whatsapp")
-async def verify_webhook(request: Request, settings: Settings = Depends(get_settings)) -> str:
-    if request.query_params.get("hub.mode") != "subscribe":
+async def verify_webhook(
+    mode: str | None = Query(default=None, alias="hub.mode"),
+    verify_token: str | None = Query(default=None, alias="hub.verify_token"),
+    challenge: str | None = Query(default=None, alias="hub.challenge"),
+    settings: Settings = Depends(get_settings),
+) -> PlainTextResponse:
+    if mode is None or verify_token is None or challenge is None:
+        logger.info("whatsapp_verification reason_code=missing_params")
+        raise HTTPException(status_code=403, detail="invalid verification request")
+    if mode != "subscribe":
+        logger.info("whatsapp_verification reason_code=wrong_mode")
         raise HTTPException(status_code=403, detail="invalid verification mode")
-    supplied = request.query_params.get("hub.verify_token", "")
-    expected = settings.whatsapp_verify_token.get_secret_value()
-    if not hmac.compare_digest(supplied, expected):
+    expected = settings.whatsapp_verify_token.get_secret_value().strip()
+    if not hmac.compare_digest(verify_token, expected):
+        logger.info("whatsapp_verification reason_code=token_mismatch")
         raise HTTPException(status_code=403, detail="invalid verification token")
-    return request.query_params.get("hub.challenge", "")
+    logger.info("whatsapp_verification reason_code=ok")
+    return PlainTextResponse(challenge, status_code=200)
 
 
 @router.post("/webhook/whatsapp")
