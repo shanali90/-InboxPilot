@@ -77,7 +77,7 @@ async def process_payload(payload: dict[str, Any], settings: Settings | None = N
             for event in extract_events(payload):
                 if not _is_owner(event.sender, settings.owner_whatsapp_number):
                     logger.info(
-                        "Ignored non-owner WhatsApp sender hash=%s",
+                        '{"event":"ignored_non_owner","sender_hash":"%s"}',
                         _sender_hash(event.sender, settings),
                     )
                     continue
@@ -91,7 +91,7 @@ async def process_payload(payload: dict[str, Any], settings: Settings | None = N
 
                 await BotRouter(settings=settings).handle(event)
     except Exception:
-        logger.error("WhatsApp event processing failed")
+        logger.error('{"event":"whatsapp_processing_failed"}')
 
 
 def extract_events(payload: dict[str, Any]) -> list[IncomingEvent]:

@@ -1,6 +1,8 @@
 from collections.abc import Generator
+import time
 
 from sqlalchemy import create_engine, inspect, text
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from app.config import get_settings
@@ -13,7 +15,11 @@ class Base(DeclarativeBase):
 def _engine_kwargs(database_url: str) -> dict[str, object]:
     if database_url.startswith("sqlite"):
         return {"connect_args": {"check_same_thread": False}}
-    return {}
+    return {
+        "connect_args": {"connect_timeout": 10},
+        "pool_size": 5,
+        "max_overflow": 5,
+    }
 
 
 settings = get_settings()
@@ -23,6 +29,28 @@ engine = create_engine(
     **_engine_kwargs(settings.database_url),
 )
 SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+
+
+def connect_with_retry(attempts: int = 3) -> None:
+    """Wake an idle hosted database, preserving a clear TLS failure message."""
+
+    last_error: Exception | None = None
+    for attempt in range(attempts):
+        try:
+            with engine.connect() as connection:
+                connection.execute(text("SELECT 1"))
+            return
+        except OperationalError as error:
+            last_error = error
+            if attempt + 1 < attempts:
+                time.sleep(2**attempt)
+    if last_error is not None and "channel_binding" in str(last_error).lower():
+        raise RuntimeError(
+            "Neon connection failed with channel_binding=require; verify the psycopg "
+            "driver and Neon SSL settings, or remove channel_binding=require only if "
+            "your Neon project permits it."
+        ) from last_error
+    raise RuntimeError("Database connection failed after retries") from last_error
 
 
 def ensure_schema() -> None:

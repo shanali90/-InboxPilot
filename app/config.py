@@ -1,7 +1,7 @@
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import Field, SecretStr, field_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -33,7 +33,12 @@ class Settings(BaseSettings):
     )
     cron_secret: SecretStr = Field(validation_alias="CRON_SECRET", min_length=1)
     fernet_key: SecretStr = Field(validation_alias="FERNET_KEY", min_length=1)
-    gmail_credentials_path: Path = Field(validation_alias="GMAIL_CREDENTIALS_PATH")
+    gmail_credentials_path: Path = Field(
+        default=Path("credentials.json"), validation_alias="GMAIL_CREDENTIALS_PATH"
+    )
+    gmail_credentials_json: SecretStr | None = Field(
+        default=None, validation_alias="GMAIL_CREDENTIALS_JSON"
+    )
     dry_run: bool = Field(default=True, validation_alias="DRY_RUN")
     max_sends_per_day: int = Field(
         default=10, validation_alias="MAX_SENDS_PER_DAY", gt=0
@@ -59,6 +64,7 @@ class Settings(BaseSettings):
     whatsapp_template_lang: str = Field(
         default="en_US", validation_alias="WHATSAPP_TEMPLATE_LANG"
     )
+    allow_real_send: bool = Field(default=False, validation_alias="ALLOW_REAL_SEND")
 
     @field_validator(
         "gemini_api_key",
@@ -80,6 +86,8 @@ class Settings(BaseSettings):
     def validate_database_url(cls, value: str) -> str:
         if "://" not in value:
             raise ValueError("DATABASE_URL must be a SQLAlchemy database URL")
+        if value.startswith("postgresql://"):
+            return "postgresql+psycopg://" + value.removeprefix("postgresql://")
         return value
 
     @field_validator("gemini_model")
@@ -94,6 +102,12 @@ class Settings(BaseSettings):
         if value not in {"simulate", "live"}:
             raise ValueError("WHATSAPP_MODE must be simulate or live")
         return value
+
+    @model_validator(mode="after")
+    def validate_real_send_gate(self) -> "Settings":
+        if not self.dry_run and not self.allow_real_send:
+            raise ValueError("DRY_RUN=false requires ALLOW_REAL_SEND=true")
+        return self
 
 
 @lru_cache

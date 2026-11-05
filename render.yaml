@@ -1,0 +1,52 @@
+services:
+  - type: web
+    name: inboxpilot
+    runtime: python
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.14.8"
+      - key: DATABASE_URL
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        sync: false
+      - key: OWNER_WHATSAPP_NUMBER
+        sync: false
+      - key: WHATSAPP_TOKEN
+        sync: false
+      - key: WHATSAPP_PHONE_NUMBER_ID
+        sync: false
+      - key: WHATSAPP_VERIFY_TOKEN
+        sync: false
+      - key: WHATSAPP_APP_SECRET
+        sync: false
+      - key: WHATSAPP_API_VERSION
+        sync: false
+      - key: WHATSAPP_MODE
+        sync: false
+      - key: WHATSAPP_TEMPLATE_NAME
+        sync: false
+      - key: WHATSAPP_TEMPLATE_LANG
+        sync: false
+      - key: CRON_SECRET
+        sync: false
+      - key: FERNET_KEY
+        sync: false
+      - key: GMAIL_CREDENTIALS_JSON
+        sync: false
+      - key: GEMINI_REQUESTS_PER_MINUTE
+        value: "10"
+      - key: GEMINI_MAX_TEXT_LENGTH
+        value: "12000"
+      - key: GEMINI_TIMEOUT_SECONDS
+        value: "30"
+      - key: DRY_RUN
+        value: "true"
+      - key: ALLOW_REAL_SEND
+        value: "false"
+      - key: MAX_SENDS_PER_DAY
+        value: "10"

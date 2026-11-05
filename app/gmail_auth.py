@@ -26,16 +26,19 @@ def _fernet(settings: Settings) -> Fernet:
 def run_local_login(settings: Settings, token_path: Path = ENCRYPTED_TOKEN_PATH) -> None:
     """Run the local browser OAuth flow and encrypt the refresh token on disk."""
 
-    credentials_path = settings.gmail_credentials_path
-    if not credentials_path.is_file():
-        raise FileNotFoundError(
-            f"GMAIL_CREDENTIALS_PATH does not exist: {credentials_path}"
-        )
-
     try:
-        flow = InstalledAppFlow.from_client_secrets_file(
-            str(credentials_path), scopes=list(GMAIL_SCOPES)
+        use_json_env = (
+            settings.gmail_credentials_json is not None
+            or not settings.gmail_credentials_path.is_file()
         )
+        if use_json_env:
+            flow = InstalledAppFlow.from_client_config(
+                _client_config(settings), scopes=list(GMAIL_SCOPES)
+            )
+        else:
+            flow = InstalledAppFlow.from_client_secrets_file(
+                str(settings.gmail_credentials_path), scopes=list(GMAIL_SCOPES)
+            )
         credentials = flow.run_local_server(port=0)
     except (OSError, ValueError, KeyError) as error:
         raise RuntimeError(
@@ -57,20 +60,22 @@ def load_gmail_credentials(
 ) -> Credentials:
     """Decrypt the stored refresh token and build credentials for Gmail API calls."""
 
-    if not token_path.is_file():
-        raise FileNotFoundError(
-            f"Encrypted Gmail token not found: {token_path}; run scripts/gmail_login.py"
-        )
+    refresh_token = _load_refresh_token_from_db(settings)
+    if refresh_token is None:
+        if not token_path.is_file():
+            raise FileNotFoundError(
+                "Encrypted Gmail token is not available in the database or local development file"
+            )
+        try:
+            encrypted = token_path.read_bytes()
+            refresh_token = _fernet(settings).decrypt(encrypted).decode()
+        except (InvalidToken, UnicodeDecodeError, OSError) as error:
+            raise RuntimeError(
+                "Encrypted Gmail token is invalid or unreadable; run login again"
+            ) from error
 
     try:
-        refresh_token = _fernet(settings).decrypt(token_path.read_bytes()).decode()
-    except (InvalidToken, UnicodeDecodeError, OSError) as error:
-        raise RuntimeError(
-            "Encrypted Gmail token is invalid or unreadable; run login again"
-        ) from error
-
-    try:
-        client_config = json.loads(settings.gmail_credentials_path.read_text(encoding="utf-8"))
+        client_config = _client_config(settings)
         installed = client_config["installed"]
         return Credentials(
             token=None,
@@ -84,6 +89,36 @@ def load_gmail_credentials(
         raise RuntimeError(
             "Google OAuth client credentials are invalid; expected an installed client"
         ) from error
+
+
+def _client_config(settings: Settings) -> dict:
+    """Load OAuth client configuration from hosted env JSON or local file."""
+
+    raw = (
+        settings.gmail_credentials_json.get_secret_value()
+        if settings.gmail_credentials_json is not None
+        else settings.gmail_credentials_path.read_text(encoding="utf-8")
+    )
+    return json.loads(raw)
+
+
+def _load_refresh_token_from_db(settings: Settings) -> str | None:
+    """Return the decrypted hosted token, or None for local-file fallback."""
+
+    from app.db import SessionLocal, ensure_schema
+    from app.models import AppState
+
+    ensure_schema()
+    with SessionLocal() as session:
+        state = session.get(AppState, "gmail_refresh_token")
+        if state is None:
+            return None
+        try:
+            return _fernet(settings).decrypt(state.value.encode()).decode()
+        except (InvalidToken, UnicodeDecodeError, ValueError) as error:
+            raise RuntimeError(
+                "Database Gmail token is invalid; run token push again"
+            ) from error
 
 
 def refresh_credentials(credentials: Credentials) -> Credentials:

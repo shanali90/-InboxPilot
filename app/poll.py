@@ -127,6 +127,8 @@ async def poll_once(settings: Settings | None = None) -> dict[str, int | str]:
         try:
             messages = gmail.fetch_history(history_id) if history_id else gmail.fetch_recent()
         except Exception:
+            await _record_poll_failure(db, settings)
+            db.commit()
             return {"status": "error", "processed": 0, "failed": 1}
         for parsed in messages:
             try:
@@ -161,6 +163,8 @@ async def poll_once(settings: Settings | None = None) -> dict[str, int | str]:
                 db.rollback()
                 failed += 1
         _set_state(db, "gmail_history_id", _current_history_id(gmail, history_id or str(time.time_ns())))
+        _set_state(db, "poll_failures", "0")
+        _set_state(db, "poll_failure_alert_sent", "false")
         remaining = window_expires_in(db)
         if timedelta(0) < remaining <= timedelta(hours=2) and _state(db, "window_reminder_sent") != "true":
             await WhatsAppClient(settings).send_text(
@@ -172,6 +176,18 @@ async def poll_once(settings: Settings | None = None) -> dict[str, int | str]:
             _set_state(db, "window_reminder_sent", "false")
         db.commit()
     return {"status": "ok", "processed": processed, "failed": failed}
+
+
+async def _record_poll_failure(db, settings: Settings) -> None:
+    failures = int(_state(db, "poll_failures") or "0") + 1
+    _set_state(db, "poll_failures", str(failures))
+    if failures == 3 and _state(db, "poll_failure_alert_sent") != "true":
+        payload = {
+            "type": "text",
+            "text": {"body": "InboxPilot poll failed three times; check the deployment logs."},
+        }
+        await queue_notification(db, settings.owner_whatsapp_number, payload, settings)
+        _set_state(db, "poll_failure_alert_sent", "true")
 
 
 @router.post("/cron/poll")
