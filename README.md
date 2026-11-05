@@ -51,6 +51,18 @@ To exercise the local signed webhook without contacting Meta:
 .venv\Scripts\python.exe scripts\simulate_whatsapp.py hi
 ```
 
+## How to use the bot
+
+Send `hi` or `menu` to see categories, then choose a category and email. Use
+`Reply` to request a draft, `Edit` followed by an instruction to revise it, and
+`Approve & Send` to confirm. Other commands include `help`, `stats`, `pause`,
+`resume`, and `rebuild categories`. While paused, only commands are processed.
+The end-to-end dry-run flow can be exercised with:
+
+```powershell
+.venv\Scripts\python.exe scripts\simulate_flow.py
+```
+
 ## Classification demo
 
 The read-only demo fetches the ten newest messages, redacts prompt input, applies the

@@ -2,7 +2,7 @@ from sqlalchemy import create_engine, inspect
 from sqlalchemy.orm import Session
 
 from app.db import Base
-from app.models import AppState, Category, Draft, Email, ProcessedEvent
+from app.models import AppState, Category, ConversationState, Draft, Email, Outbox, ProcessedEvent
 
 
 def test_phase_one_tables_and_basic_relationships() -> None:
@@ -16,6 +16,7 @@ def test_phase_one_tables_and_basic_relationships() -> None:
         "emails",
         "outbox",
         "processed_events",
+        "conversation_states",
     }
 
     with Session(engine) as session:

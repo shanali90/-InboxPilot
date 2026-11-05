@@ -83,12 +83,10 @@ async def process_payload(payload: dict[str, Any], settings: Settings | None = N
                 _set_state(db, "last_user_message_at", datetime.now(timezone.utc).isoformat())
                 db.flush()
                 await _deliver_outbox(db, event.sender, settings)
-                if event.kind == "text" and event.value.strip().lower() in {"hi", "menu"}:
-                    status = window_status(db)
-                    await WhatsAppClient(settings).send_text(
-                        event.sender, f"InboxPilot online ({status})"
-                    )
                 db.commit()
+                from app.bot.router import BotRouter
+
+                await BotRouter(settings=settings).handle(event)
     except Exception:
         logger.error("WhatsApp event processing failed")
 

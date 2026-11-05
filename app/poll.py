@@ -1,0 +1,190 @@
+from __future__ import annotations
+
+import hmac
+import json
+import secrets
+import time
+from datetime import datetime, timedelta, timezone
+from typing import Callable
+
+from fastapi import APIRouter, Depends, Header, HTTPException
+from sqlalchemy import select
+
+from app.categorizer import classify_email
+from app.config import Settings, get_settings
+from app.db import SessionLocal, ensure_schema
+from app.gmail import GmailClient, ParsedMessage
+from app.models import AppState, ConversationState, Email, ProcessedEvent
+from app.whatsapp.client import WhatsAppClient
+from app.whatsapp.webhook import window_expires_in, window_open, queue_notification
+
+router = APIRouter()
+_last_poll = 0.0
+_gmail_factory: Callable[[Settings], GmailClient] | None = None
+_gemini_factory = None
+
+
+def configure_poll_factories(gmail_factory, gemini_factory) -> None:
+    global _gmail_factory, _gemini_factory
+    _gmail_factory = gmail_factory
+    _gemini_factory = gemini_factory
+
+
+def _default_gmail(settings: Settings) -> GmailClient:
+    from app.gmail_auth import load_gmail_credentials, refresh_credentials
+    from googleapiclient.discovery import build
+
+    credentials = refresh_credentials(load_gmail_credentials(settings))
+    return GmailClient(build("gmail", "v1", credentials=credentials), dry_run=settings.dry_run)
+
+
+def _default_gemini(settings: Settings):
+    from app.llm.gemini_client import GeminiClient
+
+    return GeminiClient(
+        settings.gemini_api_key.get_secret_value(),
+        settings.gemini_model,
+        timeout_seconds=settings.gemini_timeout_seconds,
+        requests_per_minute=settings.gemini_requests_per_minute,
+        max_text_length=settings.gemini_max_text_length,
+    )
+
+
+def _state(db, key: str) -> str | None:
+    item = db.get(AppState, key)
+    return item.value if item else None
+
+
+def _set_state(db, key: str, value: str) -> None:
+    item = db.get(AppState, key)
+    if item is None:
+        db.add(AppState(key=key, value=value))
+    else:
+        item.value = value
+
+
+def _from_parsed(message: ParsedMessage) -> Email:
+    return Email(
+        gmail_message_id=message.gmail_message_id,
+        gmail_thread_id=message.thread_id,
+        sender=message.sender,
+        subject=message.subject,
+        snippet=message.snippet,
+        list_unsubscribe=message.list_unsubscribe,
+        precedence=message.precedence,
+        auto_submitted=message.auto_submitted,
+    )
+
+
+def _current_history_id(gmail: GmailClient, fallback: str) -> str:
+    try:
+        value = gmail.service.users().getProfile(userId="me").execute().get("historyId")
+        return str(value) if value else fallback
+    except Exception:
+        return fallback
+
+
+def _notification_payload(email: Email) -> dict:
+    token = f"view:{secrets.token_urlsafe(9)}"
+    body = f"{email.subject[:100]}\n{(email.summary or '')[:500]}"
+    return {
+        "type": "interactive",
+        "interactive": {
+            "type": "button",
+            "body": {"text": body[:1024]},
+            "action": {"buttons": [{"type": "reply", "reply": {"id": token, "title": "View"}}]},
+        },
+    }
+
+
+def _remember_view(db, owner: str, email: Email, payload: dict) -> None:
+    key = "".join(character for character in owner if character.isdigit())
+    state = db.scalar(select(ConversationState).where(ConversationState.owner == key))
+    if state is None:
+        state = ConversationState(owner=key)
+        db.add(state)
+        db.flush()
+    token = payload["interactive"]["action"]["buttons"][0]["reply"]["id"]
+    try:
+        rows = json.loads(state.row_tokens)
+    except json.JSONDecodeError:
+        rows = {}
+    rows[token] = str(email.id)
+    state.row_tokens = json.dumps(rows, separators=(",", ":"))
+
+
+async def poll_once(settings: Settings | None = None) -> dict[str, int | str]:
+    settings = settings or get_settings()
+    ensure_schema()
+    gmail = (_gmail_factory or _default_gmail)(settings)
+    gemini = (_gemini_factory or _default_gemini)(settings)
+    processed = 0
+    failed = 0
+    with SessionLocal() as db:
+        if _state(db, "paused") == "true":
+            return {"status": "paused", "processed": 0, "failed": 0}
+        history_id = _state(db, "gmail_history_id")
+        try:
+            messages = gmail.fetch_history(history_id) if history_id else gmail.fetch_recent()
+        except Exception:
+            return {"status": "error", "processed": 0, "failed": 1}
+        for parsed in messages:
+            try:
+                marker = db.scalar(
+                    select(ProcessedEvent).where(
+                        ProcessedEvent.provider == "gmail",
+                        ProcessedEvent.event_id == parsed.gmail_message_id,
+                    )
+                )
+                if marker:
+                    continue
+                email = db.scalar(select(Email).where(Email.gmail_message_id == parsed.gmail_message_id))
+                if email is None:
+                    email = _from_parsed(parsed)
+                    db.add(email)
+                    db.flush()
+                classify_email(db, email, gemini)
+                db.add(ProcessedEvent(provider="gmail", event_id=parsed.gmail_message_id))
+                if email.action == "archive":
+                    gmail.archive(email.gmail_message_id)
+                elif email.importance and email.importance >= 4 or email.reply_needed:
+                    client = WhatsAppClient(settings)
+                    payload = _notification_payload(email)
+                    _remember_view(db, settings.owner_whatsapp_number, email, payload)
+                    if window_open(db):
+                        await client._send(settings.owner_whatsapp_number, payload)
+                    else:
+                        await queue_notification(db, settings.owner_whatsapp_number, payload, settings)
+                processed += 1
+                db.commit()
+            except Exception:
+                db.rollback()
+                failed += 1
+        _set_state(db, "gmail_history_id", _current_history_id(gmail, history_id or str(time.time_ns())))
+        remaining = window_expires_in(db)
+        if timedelta(0) < remaining <= timedelta(hours=2) and _state(db, "window_reminder_sent") != "true":
+            await WhatsAppClient(settings).send_text(
+                settings.owner_whatsapp_number,
+                "Window ends soon, send me any message to keep me live",
+            )
+            _set_state(db, "window_reminder_sent", "true")
+        if remaining <= timedelta(0):
+            _set_state(db, "window_reminder_sent", "false")
+        db.commit()
+    return {"status": "ok", "processed": processed, "failed": failed}
+
+
+@router.post("/cron/poll")
+async def cron_poll(
+    x_cron_secret: str | None = Header(default=None),
+    settings: Settings = Depends(get_settings),
+) -> dict[str, int | str]:
+    expected = settings.cron_secret.get_secret_value()
+    if not x_cron_secret or not hmac.compare_digest(x_cron_secret, expected):
+        raise HTTPException(status_code=403, detail="invalid cron secret")
+    global _last_poll
+    now = time.monotonic()
+    if now - _last_poll < 30:
+        raise HTTPException(status_code=429, detail="poll rate limited")
+    _last_poll = now
+    return await poll_once(settings)

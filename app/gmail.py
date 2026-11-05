@@ -18,6 +18,7 @@ class ParsedMessage:
     references_header: str | None
     list_unsubscribe: str | None = None
     precedence: str | None = None
+    auto_submitted: str | None = None
 
 
 def _header(message: dict, name: str) -> str:
@@ -53,6 +54,7 @@ def parse_message(message: dict, max_body_chars: int = 100_000) -> ParsedMessage
         references_header=_header(message, "References") or None,
         list_unsubscribe=_header(message, "List-Unsubscribe") or None,
         precedence=_header(message, "Precedence") or None,
+        auto_submitted=_header(message, "Auto-Submitted") or None,
     )
 
 
