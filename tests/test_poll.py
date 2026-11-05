@@ -81,3 +81,19 @@ def test_cron_rejects_missing_or_wrong_secret():
         return missing.value.status_code, wrong.value.status_code
 
     assert asyncio.run(run()) == (403, 403)
+
+
+def test_poll_skips_when_gmail_credentials_are_missing(monkeypatch, caplog):
+    monkeypatch.setattr("app.poll.ensure_schema", lambda: None)
+    monkeypatch.setattr(
+        "app.poll._default_gmail",
+        lambda settings: (_ for _ in ()).throw(FileNotFoundError("missing token")),
+    )
+
+    result = asyncio.run(poll_once(_settings()))
+
+    assert result == {
+        "status": "skipped",
+        "message": "Gmail credentials not configured yet",
+    }
+    assert "Gmail credentials not configured yet; skipping poll" in caplog.text

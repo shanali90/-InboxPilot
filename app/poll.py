@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hmac
 import json
+import logging
 import secrets
 import time
 from datetime import datetime, timedelta, timezone
@@ -19,6 +20,7 @@ from app.whatsapp.client import WhatsAppClient
 from app.whatsapp.webhook import window_expires_in, window_open, queue_notification
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 _last_poll = 0.0
 _gmail_factory: Callable[[Settings], GmailClient] | None = None
 _gemini_factory = None
@@ -116,7 +118,11 @@ def _remember_view(db, owner: str, email: Email, payload: dict) -> None:
 async def poll_once(settings: Settings | None = None) -> dict[str, int | str]:
     settings = settings or get_settings()
     ensure_schema()
-    gmail = (_gmail_factory or _default_gmail)(settings)
+    try:
+        gmail = (_gmail_factory or _default_gmail)(settings)
+    except FileNotFoundError:
+        logger.warning("Gmail credentials not configured yet; skipping poll")
+        return {"status": "skipped", "message": "Gmail credentials not configured yet"}
     gemini = (_gemini_factory or _default_gemini)(settings)
     processed = 0
     failed = 0
