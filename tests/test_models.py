@@ -14,6 +14,7 @@ def test_phase_one_tables_and_basic_relationships() -> None:
         "categories",
         "drafts",
         "emails",
+        "outbox",
         "processed_events",
     }
 

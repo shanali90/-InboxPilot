@@ -47,6 +47,18 @@ class Settings(BaseSettings):
     gemini_timeout_seconds: float = Field(
         default=30, validation_alias="GEMINI_TIMEOUT_SECONDS", gt=0
     )
+    whatsapp_api_version: str = Field(
+        default="v27.0", validation_alias="WHATSAPP_API_VERSION", min_length=1
+    )
+    whatsapp_mode: str = Field(
+        default="simulate", validation_alias="WHATSAPP_MODE"
+    )
+    whatsapp_template_name: str = Field(
+        default="inboxpilot_notification", validation_alias="WHATSAPP_TEMPLATE_NAME"
+    )
+    whatsapp_template_lang: str = Field(
+        default="en_US", validation_alias="WHATSAPP_TEMPLATE_LANG"
+    )
 
     @field_validator(
         "gemini_api_key",
@@ -74,6 +86,14 @@ class Settings(BaseSettings):
     @classmethod
     def validate_gemini_model(cls, value: str) -> str:
         return value.strip()
+
+    @field_validator("whatsapp_mode")
+    @classmethod
+    def validate_whatsapp_mode(cls, value: str) -> str:
+        value = value.strip().lower()
+        if value not in {"simulate", "live"}:
+            raise ValueError("WHATSAPP_MODE must be simulate or live")
+        return value
 
 
 @lru_cache

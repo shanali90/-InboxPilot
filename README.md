@@ -29,6 +29,28 @@ The project expects Python 3.12 or newer, PowerShell, and the checked-in depende
 
 Configuration is loaded through Pydantic Settings. The application does not print or log secret values. `GEMINI_MODEL` remains configurable through the environment and is never hardcoded.
 
+## WhatsApp Cloud API
+
+In the Meta developer dashboard, copy the temporary or permanent access token to
+`WHATSAPP_TOKEN`, the phone number ID to `WHATSAPP_PHONE_NUMBER_ID`, the app secret to
+`WHATSAPP_APP_SECRET`, and choose a private webhook verify token for
+`WHATSAPP_VERIFY_TOKEN`. Set `OWNER_WHATSAPP_NUMBER` in international format.
+`WHATSAPP_API_VERSION` is `v27.0` (the current Graph API version documented by Meta);
+`WHATSAPP_MODE=simulate` is safe for local development and `live` sends through Meta.
+Set `WHATSAPP_TEMPLATE_NAME` and `WHATSAPP_TEMPLATE_LANG` to an approved template and
+its language code.
+
+After deployment, in Meta App Dashboard → WhatsApp → Configuration, set the callback
+URL to `https://your-host.example/webhook/whatsapp` and enter the same value as
+`WHATSAPP_VERIFY_TOKEN`. Subscribe the webhook to messages, then use the dashboard
+verification button. Do not put tokens or credentials in source control.
+
+To exercise the local signed webhook without contacting Meta:
+
+```powershell
+.venv\Scripts\python.exe scripts\simulate_whatsapp.py hi
+```
+
 ## Classification demo
 
 The read-only demo fetches the ten newest messages, redacts prompt input, applies the

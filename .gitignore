@@ -14,3 +14,4 @@ __pycache__/
 .DS_Store
 encrypted_token.bin
 demo_out.txt
+.pytest-basetemp/
