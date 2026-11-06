@@ -39,6 +39,9 @@ class Settings(BaseSettings):
     gmail_credentials_json: SecretStr | None = Field(
         default=None, validation_alias="GMAIL_CREDENTIALS_JSON"
     )
+    gmail_encrypted_token: SecretStr | None = Field(
+        default=None, validation_alias="GMAIL_ENCRYPTED_TOKEN"
+    )
     dry_run: bool = Field(default=True, validation_alias="DRY_RUN")
     max_sends_per_day: int = Field(
         default=10, validation_alias="MAX_SENDS_PER_DAY", gt=0

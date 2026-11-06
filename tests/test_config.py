@@ -32,6 +32,17 @@ def test_settings_load_and_validate_environment_values() -> None:
     assert settings.max_sends_per_day == 10
 
 
+def test_settings_load_optional_encrypted_gmail_token() -> None:
+    settings = Settings(
+        _env_file=None,
+        **_values(),
+        GMAIL_ENCRYPTED_TOKEN="encrypted-token",
+    )
+
+    assert settings.gmail_encrypted_token is not None
+    assert settings.gmail_encrypted_token.get_secret_value() == "encrypted-token"
+
+
 def test_settings_reject_invalid_database_url() -> None:
     values = _values()
     values["DATABASE_URL"] = "not-a-url"

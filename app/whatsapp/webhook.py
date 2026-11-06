@@ -85,7 +85,10 @@ async def process_payload(payload: dict[str, Any], settings: Settings | None = N
     try:
         ensure_schema()
         with SessionLocal() as db:
-            for event in extract_events(payload):
+            events = extract_events(payload)
+            if not events:
+                logger.info('{"event":"whatsapp_message_ignored","reason":"no_supported_messages"}')
+            for event in events:
                 if not _is_owner(event.sender, settings.owner_whatsapp_number):
                     logger.info(
                         '{"event":"ignored_non_owner","sender_hash":"%s"}',
@@ -93,16 +96,28 @@ async def process_payload(payload: dict[str, Any], settings: Settings | None = N
                     )
                     continue
                 if not _claim_event(db, event.message_id):
+                    logger.info('{"event":"whatsapp_message_ignored","reason":"duplicate_event"}')
                     continue
                 _set_state(db, "last_user_message_at", datetime.now(timezone.utc).isoformat())
                 db.flush()
-                await _deliver_outbox(db, event.sender, settings)
-                db.commit()
-                from app.bot.router import BotRouter
+                try:
+                    await _deliver_outbox(db, event.sender, settings)
+                    db.commit()
+                    from app.bot.router import BotRouter
 
-                await BotRouter(settings=settings).handle(event)
-    except Exception:
-        logger.error('{"event":"whatsapp_processing_failed"}')
+                    await BotRouter(settings=settings).handle(event)
+                except Exception as error:
+                    db.rollback()
+                    logger.warning(
+                        '{"event":"whatsapp_reply_failed","sender_hash":"%s","error_type":"%s"}',
+                        _sender_hash(event.sender, settings),
+                        type(error).__name__,
+                    )
+    except Exception as error:
+        logger.error(
+            '{"event":"whatsapp_processing_failed","error_type":"%s"}',
+            type(error).__name__,
+        )
 
 
 def extract_events(payload: dict[str, Any]) -> list[IncomingEvent]:
@@ -114,17 +129,26 @@ def extract_events(payload: dict[str, Any]) -> list[IncomingEvent]:
             value = change.get("value", {}) if isinstance(change, dict) else {}
             for message in value.get("messages", []) if isinstance(value, dict) else []:
                 if not isinstance(message, dict) or not message.get("id") or not message.get("from"):
+                    logger.info('{"event":"whatsapp_message_ignored","reason":"malformed_message"}')
                     continue
                 kind = message.get("type")
                 if kind == "text" and isinstance(message.get("text"), dict):
                     text = message["text"].get("body")
                     if isinstance(text, str):
                         events.append(IncomingEvent(message["id"], message["from"], "text", text))
+                    else:
+                        logger.info('{"event":"whatsapp_message_ignored","reason":"invalid_text_message"}')
                 elif kind == "interactive" and isinstance(message.get("interactive"), dict):
                     interactive = message["interactive"]
                     reply = interactive.get("list_reply") or interactive.get("button_reply")
                     if isinstance(reply, dict) and isinstance(reply.get("id"), str):
                         events.append(IncomingEvent(message["id"], message["from"], "interactive", reply["id"]))
+                    else:
+                        logger.info(
+                            '{"event":"whatsapp_message_ignored","reason":"invalid_interactive_message"}'
+                        )
+                else:
+                    logger.info('{"event":"whatsapp_message_ignored","reason":"unsupported_message_type"}')
     return events
 
 
@@ -225,7 +249,13 @@ def _normalize_number(value: str) -> str:
 
 
 def _is_owner(sender: str, owner: str) -> bool:
-    return _normalize_number(sender) == _normalize_number(owner)
+    normalized_sender = _normalize_number(sender)
+    normalized_owner = _normalize_number(owner)
+    return bool(
+        normalized_sender
+        and normalized_owner
+        and normalized_sender == normalized_owner
+    )
 
 
 def _sender_hash(sender: str, settings: Settings | None = None) -> str:

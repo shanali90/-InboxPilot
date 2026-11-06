@@ -62,17 +62,26 @@ def load_gmail_credentials(
 
     refresh_token = _load_refresh_token_from_db(settings)
     if refresh_token is None:
-        if not token_path.is_file():
+        if token_path.is_file():
+            try:
+                encrypted = token_path.read_bytes()
+                refresh_token = _fernet(settings).decrypt(encrypted).decode()
+            except (InvalidToken, UnicodeDecodeError, OSError) as error:
+                raise RuntimeError(
+                    "Encrypted Gmail token is invalid or unreadable; run login again"
+                ) from error
+        elif settings.gmail_encrypted_token is not None:
+            try:
+                encrypted = settings.gmail_encrypted_token.get_secret_value().strip().encode()
+                refresh_token = _fernet(settings).decrypt(encrypted).decode()
+            except (InvalidToken, UnicodeDecodeError, ValueError) as error:
+                raise RuntimeError(
+                    "GMAIL_ENCRYPTED_TOKEN is invalid; run login again"
+                ) from error
+        else:
             raise FileNotFoundError(
-                "Encrypted Gmail token is not available in the database or local development file"
+                "Encrypted Gmail token is not available in the database, local development file, or GMAIL_ENCRYPTED_TOKEN"
             )
-        try:
-            encrypted = token_path.read_bytes()
-            refresh_token = _fernet(settings).decrypt(encrypted).decode()
-        except (InvalidToken, UnicodeDecodeError, OSError) as error:
-            raise RuntimeError(
-                "Encrypted Gmail token is invalid or unreadable; run login again"
-            ) from error
 
     try:
         client_config = _client_config(settings)

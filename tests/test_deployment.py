@@ -60,6 +60,28 @@ def test_gmail_token_loads_from_database(monkeypatch, tmp_path: Path) -> None:
     assert credentials.refresh_token == "refresh-token"
 
 
+def test_gmail_token_loads_from_environment_when_database_and_file_are_missing(
+    monkeypatch, tmp_path: Path
+) -> None:
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    settings = Settings(
+        _env_file=None,
+        **values(
+            DATABASE_URL="sqlite://",
+            GMAIL_CREDENTIALS_JSON='{"installed":{"token_uri":"https://oauth","client_id":"id","client_secret":"secret"}}',
+            GMAIL_ENCRYPTED_TOKEN=_fernet(
+                Settings(_env_file=None, **values())
+            ).encrypt(b"environment-refresh-token").decode(),
+        ),
+    )
+    monkeypatch.setattr("app.db.SessionLocal", factory)
+    monkeypatch.setattr("app.db.ensure_schema", lambda: None)
+    credentials = load_gmail_credentials(settings, tmp_path / "missing.bin")
+    assert credentials.refresh_token == "environment-refresh-token"
+
+
 def test_poll_failure_alert_is_sent_once(monkeypatch) -> None:
     engine = create_engine("sqlite://")
     Base.metadata.create_all(engine)
