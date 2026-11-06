@@ -7,7 +7,13 @@ from sqlalchemy.orm import sessionmaker
 
 from app.config import Settings
 from app.db import Base
-from app.diagnostics import MAX_RECENT_EVENTS, deployment_status, recent_events, record_recent_event
+from app.diagnostics import (
+    MAX_RECENT_EVENTS,
+    deployment_status,
+    recent_events,
+    record_recent_event,
+    whatsapp_mode_value,
+)
 from app.gmail_auth import _client_config, _fernet, load_gmail_credentials
 from app.models import AppState
 from app.poll import _record_poll_failure
@@ -207,9 +213,28 @@ def test_deployment_status_returns_boolean_checks() -> None:
     assert result["database_reachable"] is True
     assert result["tables_present"] is True
     assert result["gmail_credentials_json_present_and_valid"] is True
-    assert result["whatsapp_mode"] == "simulate"
+    assert result["whatsapp_mode"] is False
+    assert result["whatsapp_mode_value"] == "simulate"
+    assert isinstance(result["config_loaded_at"], str)
+    assert isinstance(result["app_started_at"], str)
     assert all(
         isinstance(value, bool)
         for key, value in result.items()
-        if key != "whatsapp_mode"
+        if key not in {"whatsapp_mode", "whatsapp_mode_value", "config_loaded_at", "app_started_at"}
     )
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (" live\n", "live"),
+        ("  SIMULATE \r\n", "simulate"),
+        (" live-now ", "other"),
+        (" \n", "unset"),
+        (None, "unset"),
+    ],
+)
+def test_whatsapp_mode_value_normalizes_safely(raw: str | None, expected: str) -> None:
+    settings = Settings(_env_file=None, **values())
+    settings.whatsapp_mode = raw
+    assert whatsapp_mode_value(settings) == expected

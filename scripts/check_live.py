@@ -46,7 +46,6 @@ def _print_status(payload: dict) -> None:
         "gmail_credentials_json_present_and_valid",
         "gmail_token_present_in_db",
         "gmail_token_decryptable_with_current_fernet_key",
-        "whatsapp_mode",
         "dry_run",
         "owner_number_configured",
         "whatsapp_token_present",
@@ -56,9 +55,12 @@ def _print_status(payload: dict) -> None:
     for key in boolean_keys:
         value = payload.get(key) is True
         print(f"{'PASS' if value else 'FAIL'} {key}")
-    current_utc = payload.get("current_utc")
-    if isinstance(current_utc, str):
-        print(f"Current UTC: {current_utc}")
+    mode_value = payload.get("whatsapp_mode_value", "unset")
+    print(f"{'PASS' if mode_value == 'live' else 'FAIL'} whatsapp_mode_value={mode_value}")
+    for key in ("config_loaded_at", "app_started_at", "current_utc"):
+        value = payload.get(key)
+        if isinstance(value, str):
+            print(f"{key}: {value}")
 
     events = payload.get("recent_events", [])
     print("Recent events:")
@@ -90,6 +92,7 @@ def _print_status(payload: dict) -> None:
 def _what_to_fix(payload: dict) -> None:
     fixes: list[str] = []
     mappings = {
+        "dry_run": "set DRY_RUN=true in Render; real sending remains disabled",
         "owner_number_configured": "set OWNER_WHATSAPP_NUMBER in Render with country code and digits only",
         "gmail_token_present_in_db": "run scripts/push_token_to_db.py, then re-run this check",
         "gmail_token_decryptable_with_current_fernet_key": "FERNET_KEY in Render must equal the local encryption key",
@@ -100,8 +103,12 @@ def _what_to_fix(payload: dict) -> None:
         "app_secret_present": "set WHATSAPP_APP_SECRET in Render",
         "verify_token_present": "set WHATSAPP_VERIFY_TOKEN in Render",
     }
-    if payload.get("whatsapp_mode") != "live":
-        fixes.append("whatsapp_mode is not live: set WHATSAPP_MODE=live in Render")
+    mode_value = payload.get("whatsapp_mode_value", "unset")
+    if mode_value != "live":
+        if mode_value == "other":
+            fixes.append("whatsapp_mode_value is other: remove stray whitespace or characters from WHATSAPP_MODE in Render")
+        else:
+            fixes.append("whatsapp_mode_value is not live: set WHATSAPP_MODE=live in Render")
     for key, action in mappings.items():
         if payload.get(key) is not True:
             fixes.append(action)
@@ -127,8 +134,18 @@ def _what_to_fix(payload: dict) -> None:
                     fixes.append("reply_failed 404 or Meta error 100: check WHATSAPP_PHONE_NUMBER_ID")
             elif reason in {"gmail_token_missing", "gmail_token_decrypt_failed"}:
                 fixes.append("Gmail token issue: run scripts/push_token_to_db.py and verify FERNET_KEY in Render")
-        if not events:
+            elif reason == "gemini_error":
+                fixes.append("reason code gemini_error: check GEMINI_API_KEY, GEMINI_MODEL, quota, and API availability")
+        if not any(
+            isinstance(event, dict) and event.get("event_type") == "webhook"
+            for event in events
+        ):
             fixes.append("no webhook events: check Meta webhook verification and that the messages field is subscribed")
+
+    started = _parse_timestamp(payload.get("app_started_at"))
+    loaded = _parse_timestamp(payload.get("config_loaded_at"))
+    if started is not None and loaded is not None and started < loaded:
+        fixes.append("app_started_at is older than config_loaded_at: Render needs a redeploy after the variable change")
 
     print("What to fix:")
     if not fixes:
@@ -136,6 +153,15 @@ def _what_to_fix(payload: dict) -> None:
     else:
         for fix in dict.fromkeys(fixes):
             print(f"  - {fix}")
+
+
+def _parse_timestamp(value: object) -> datetime | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        return datetime.fromisoformat(value)
+    except ValueError:
+        return None
 
 
 def _send_test_webhook(client: httpx.Client, base_url: str) -> None:

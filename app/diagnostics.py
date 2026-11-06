@@ -9,6 +9,7 @@ from sqlalchemy import inspect, text
 from sqlalchemy.orm import Session
 
 from app.gmail_auth import _client_config, _fernet
+from app.config import CONFIG_LOADED_AT
 
 STATUS_KEYS = (
     "database_reachable",
@@ -34,6 +35,18 @@ REQUIRED_TABLES = {
 }
 RECENT_EVENTS_KEY = "recent_events"
 MAX_RECENT_EVENTS = 30
+
+
+def whatsapp_mode_value(settings: Any) -> str:
+    raw = getattr(settings, "whatsapp_mode", None)
+    if not isinstance(raw, str):
+        return "unset"
+    normalized = raw.strip().lower()
+    if normalized == "live":
+        return "live"
+    if normalized == "simulate":
+        return "simulate"
+    return "other" if normalized else "unset"
 
 
 def record_recent_event(
@@ -105,19 +118,23 @@ def deployment_status(
     session_factory: Callable[[], Any],
     *,
     allow_file_credentials: bool = True,
+    app_started_at: datetime | None = None,
 ) -> dict[str, bool | str]:
     result = {
         key: False
         for key in STATUS_KEYS
     }
     result.update(
-        whatsapp_mode=settings.whatsapp_mode,
+        whatsapp_mode=whatsapp_mode_value(settings) == "live",
+        whatsapp_mode_value=whatsapp_mode_value(settings),
         dry_run=settings.dry_run,
         owner_number_configured=bool(settings.owner_whatsapp_number.strip()),
         whatsapp_token_present=bool(settings.whatsapp_token.get_secret_value().strip()),
         app_secret_present=bool(settings.whatsapp_app_secret.get_secret_value().strip()),
         verify_token_present=bool(settings.whatsapp_verify_token.get_secret_value().strip()),
     )
+    result["config_loaded_at"] = CONFIG_LOADED_AT.isoformat()
+    result["app_started_at"] = (app_started_at or CONFIG_LOADED_AT).isoformat()
     try:
         with database_engine.connect() as connection:
             connection.execute(text("SELECT 1"))

@@ -89,6 +89,29 @@ def test_live_check_builds_meta_signature() -> None:
     )
 
 
+def test_live_check_advises_for_failed_mode_and_boolean() -> None:
+    from scripts.check_live import _what_to_fix
+
+    payload = {
+        "whatsapp_mode_value": "other",
+        "database_reachable": False,
+        "recent_events": [],
+        "app_started_at": "2026-01-02T00:00:00+00:00",
+        "config_loaded_at": "2026-01-03T00:00:00+00:00",
+    }
+
+    import io
+    from contextlib import redirect_stdout
+
+    output = io.StringIO()
+    with redirect_stdout(output):
+        _what_to_fix(payload)
+    text = output.getvalue()
+    assert "stray whitespace" in text
+    assert "DATABASE_URL" in text
+    assert "redeploy" in text
+
+
 @pytest.mark.asyncio
 async def test_meta_limits_are_enforced() -> None:
     client = WhatsAppClient(settings())

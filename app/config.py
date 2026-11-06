@@ -1,9 +1,11 @@
 from functools import lru_cache
 from pathlib import Path
+from datetime import datetime, timezone
 
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+CONFIG_LOADED_AT = datetime.now(timezone.utc)
 
 class Settings(BaseSettings):
     """Application configuration loaded from environment variables."""

@@ -16,10 +16,13 @@ app = FastAPI()
 app.include_router(whatsapp_router)
 app.include_router(poll_router)
 logger = logging.getLogger(__name__)
+APP_STARTED_AT: datetime | None = None
 
 
 @app.on_event("startup")
 def startup() -> None:
+    global APP_STARTED_AT
+    APP_STARTED_AT = datetime.now(timezone.utc)
     settings = get_settings()
     if not settings.dry_run and not settings.allow_real_send:
         raise RuntimeError("Refusing to start with DRY_RUN=false unless ALLOW_REAL_SEND=true")
@@ -28,7 +31,18 @@ def startup() -> None:
         ensure_schema()
     except Exception as error:
         logger.error("startup_check_failed exception_class=%s", type(error).__name__)
-    logger.info("startup_status %s", json.dumps(deployment_status(settings, engine, SessionLocal), sort_keys=True))
+    logger.info(
+        "startup_status %s",
+        json.dumps(
+            deployment_status(
+                settings,
+                engine,
+                SessionLocal,
+                app_started_at=APP_STARTED_AT,
+            ),
+            sort_keys=True,
+        ),
+    )
 
 
 @app.get("/health")
@@ -55,7 +69,12 @@ def cron_status(
     expected = settings.cron_secret.get_secret_value()
     if not x_cron_secret or not hmac.compare_digest(x_cron_secret, expected):
         raise HTTPException(status_code=403, detail="invalid cron secret")
-    result: dict[str, object] = deployment_status(settings, engine, SessionLocal)
+    result: dict[str, object] = deployment_status(
+        settings,
+        engine,
+        SessionLocal,
+        app_started_at=APP_STARTED_AT,
+    )
     try:
         with SessionLocal() as db:
             result["recent_events"] = recent_events(db)
