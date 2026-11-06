@@ -39,6 +39,9 @@ class Settings(BaseSettings):
     gmail_credentials_json: SecretStr | None = Field(
         default=None, validation_alias="GMAIL_CREDENTIALS_JSON"
     )
+    gmail_client_secrets_json: SecretStr | None = Field(
+        default=None, validation_alias="GMAIL_CLIENT_SECRETS_JSON"
+    )
     gmail_encrypted_token: SecretStr | None = Field(
         default=None, validation_alias="GMAIL_ENCRYPTED_TOKEN"
     )

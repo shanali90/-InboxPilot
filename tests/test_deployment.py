@@ -7,7 +7,7 @@ from sqlalchemy.orm import sessionmaker
 
 from app.config import Settings
 from app.db import Base
-from app.gmail_auth import _fernet, load_gmail_credentials
+from app.gmail_auth import _client_config, _fernet, load_gmail_credentials
 from app.models import AppState
 from app.poll import _record_poll_failure
 from app.main import cron_ping
@@ -80,6 +80,23 @@ def test_gmail_token_loads_from_environment_when_database_and_file_are_missing(
     monkeypatch.setattr("app.db.ensure_schema", lambda: None)
     credentials = load_gmail_credentials(settings, tmp_path / "missing.bin")
     assert credentials.refresh_token == "environment-refresh-token"
+
+
+def test_gmail_client_secrets_load_from_environment_when_file_is_missing(
+    tmp_path: Path,
+) -> None:
+    settings = Settings(
+        _env_file=None,
+        **values(
+            GMAIL_CREDENTIALS_PATH=str(tmp_path / "missing-credentials.json"),
+            GMAIL_CLIENT_SECRETS_JSON=(
+                '{"installed":{"token_uri":"https://oauth",'
+                '"client_id":"id","client_secret":"secret"}}'
+            )
+        ),
+    )
+
+    assert _client_config(settings)["installed"]["client_id"] == "id"
 
 
 def test_poll_failure_alert_is_sent_once(monkeypatch) -> None:

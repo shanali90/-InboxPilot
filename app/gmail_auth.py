@@ -29,6 +29,7 @@ def run_local_login(settings: Settings, token_path: Path = ENCRYPTED_TOKEN_PATH)
     try:
         use_json_env = (
             settings.gmail_credentials_json is not None
+            or settings.gmail_client_secrets_json is not None
             or not settings.gmail_credentials_path.is_file()
         )
         if use_json_env:
@@ -103,11 +104,12 @@ def load_gmail_credentials(
 def _client_config(settings: Settings) -> dict:
     """Load OAuth client configuration from hosted env JSON or local file."""
 
-    raw = (
-        settings.gmail_credentials_json.get_secret_value()
-        if settings.gmail_credentials_json is not None
-        else settings.gmail_credentials_path.read_text(encoding="utf-8")
-    )
+    if settings.gmail_credentials_json is not None:
+        raw = settings.gmail_credentials_json.get_secret_value()
+    elif settings.gmail_client_secrets_json is not None:
+        raw = settings.gmail_client_secrets_json.get_secret_value()
+    else:
+        raw = settings.gmail_credentials_path.read_text(encoding="utf-8")
     return json.loads(raw)
 
 
