@@ -9,6 +9,7 @@ from app.categorizer import Classification
 from app.config import Settings
 from app.db import Base
 from app.gmail import ParsedMessage
+from app.gmail_auth import GmailTokenMissingError
 from app.models import ProcessedEvent
 from app.poll import cron_poll, poll_once
 
@@ -83,17 +84,16 @@ def test_cron_rejects_missing_or_wrong_secret():
     assert asyncio.run(run()) == (403, 403)
 
 
-def test_poll_skips_when_gmail_credentials_are_missing(monkeypatch, caplog):
+def test_cron_reports_missing_gmail_token(monkeypatch, caplog):
     monkeypatch.setattr("app.poll.ensure_schema", lambda: None)
+    monkeypatch.setattr("app.poll._last_poll", 0.0)
     monkeypatch.setattr(
         "app.poll._default_gmail",
-        lambda settings: (_ for _ in ()).throw(FileNotFoundError("missing token")),
+        lambda settings: (_ for _ in ()).throw(GmailTokenMissingError("missing token")),
     )
 
-    result = asyncio.run(poll_once(_settings()))
+    response = asyncio.run(cron_poll("cron", _settings()))
 
-    assert result == {
-        "status": "skipped",
-        "message": "Gmail credentials not configured yet",
-    }
-    assert "Gmail credentials not configured yet; skipping poll" in caplog.text
+    assert response.status_code == 503
+    assert b'"reason_code":"gmail_token_missing"' in response.body
+    assert "reason_code=gmail_token_missing" in caplog.text

@@ -27,6 +27,13 @@ class SimulatedMessage:
 simulated_messages: list[SimulatedMessage] = []
 
 
+class WhatsAppSendError(RuntimeError):
+    def __init__(self, status_code: int | None, error_code: str | int | None) -> None:
+        super().__init__("WhatsApp send failed")
+        self.status_code = status_code
+        self.error_code = error_code
+
+
 class WhatsAppClient:
     def __init__(self, settings: Settings | None = None) -> None:
         self.settings = settings or get_settings()
@@ -119,11 +126,14 @@ class WhatsAppClient:
             for attempt in range(3):
                 response = await client.post(url, headers=headers, json=payload)
                 if response.status_code < 500 and response.status_code != 429:
-                    response.raise_for_status()
+                    if response.status_code >= 400:
+                        raise WhatsAppSendError(
+                            response.status_code, _meta_error_code(response)
+                        )
                     return response.json()
                 if attempt < 2:
                     await asyncio.sleep(2**attempt)
-            response.raise_for_status()
+            raise WhatsAppSendError(response.status_code, _meta_error_code(response))
         raise RuntimeError("WhatsApp request failed")
 
 
@@ -132,3 +142,13 @@ def _check_length(name: str, value: str, limit: int) -> None:
         raise ValueError(f"{name} must be text")
     if len(value) > limit:
         raise ValueError(f"{name} must be at most {limit} characters")
+
+
+def _meta_error_code(response: httpx.Response) -> str | int | None:
+    try:
+        body = response.json()
+    except ValueError:
+        return None
+    error = body.get("error") if isinstance(body, dict) else None
+    code = error.get("code") if isinstance(error, dict) else None
+    return code if isinstance(code, (str, int)) else None

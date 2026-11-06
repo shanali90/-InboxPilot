@@ -12,7 +12,12 @@ from app.config import Settings
 from app.db import Base
 from app.models import AppState, ProcessedEvent
 from app.whatsapp.client import WhatsAppClient
-from app.whatsapp.webhook import extract_events, window_expires_in, window_open
+from app.whatsapp.webhook import (
+    _is_owner,
+    extract_events,
+    window_expires_in,
+    window_open,
+)
 
 
 def settings() -> Settings:
@@ -58,6 +63,22 @@ def test_extracts_supported_replies_and_ignores_statuses() -> None:
         }
     )
     assert [(event.message_id, event.value) for event in events] == [("t", "hi"), ("l", "row")]
+
+
+@pytest.mark.parametrize(
+    ("sender", "owner"),
+    [
+        ("+92 300-1234567", "03001234567"),
+        ("03001234567", "+923001234567"),
+        ("+1 (234) 567-890", "1234567890"),
+    ],
+)
+def test_owner_number_normalization(sender: str, owner: str) -> None:
+    assert _is_owner(sender, owner)
+
+
+def test_owner_number_normalization_rejects_other_numbers() -> None:
+    assert not _is_owner("+923001234567", "03001234568")
 
 
 @pytest.mark.asyncio

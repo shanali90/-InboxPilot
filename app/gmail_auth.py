@@ -16,6 +16,26 @@ GMAIL_SCOPES = (
 ENCRYPTED_TOKEN_PATH = Path("encrypted_token.bin")
 
 
+class GmailCredentialsMissingError(RuntimeError):
+    """Gmail OAuth client configuration is not available."""
+
+
+class GmailCredentialsInvalidError(RuntimeError):
+    """Gmail OAuth client configuration cannot be parsed or used."""
+
+
+class GmailTokenMissingError(RuntimeError):
+    """No encrypted Gmail refresh token is available."""
+
+
+class GmailTokenDecryptError(RuntimeError):
+    """The encrypted Gmail refresh token cannot be decrypted."""
+
+
+class GmailTokenRevokedError(RuntimeError):
+    """The Gmail refresh token was revoked or expired."""
+
+
 def _fernet(settings: Settings) -> Fernet:
     try:
         return Fernet(settings.fernet_key.get_secret_value().encode())
@@ -42,12 +62,12 @@ def run_local_login(settings: Settings, token_path: Path = ENCRYPTED_TOKEN_PATH)
             )
         credentials = flow.run_local_server(port=0)
     except (OSError, ValueError, KeyError) as error:
-        raise RuntimeError(
+        raise GmailTokenDecryptError(
             "Google OAuth client credentials are invalid or the local login failed"
         ) from error
 
     if not credentials.refresh_token:
-        raise RuntimeError(
+        raise GmailTokenDecryptError(
             "Google OAuth did not return a refresh token; revoke access and run login again"
         )
 
@@ -80,9 +100,7 @@ def load_gmail_credentials(
                     "GMAIL_ENCRYPTED_TOKEN is invalid; run login again"
                 ) from error
         else:
-            raise FileNotFoundError(
-                "Encrypted Gmail token is not available in the database, local development file, or GMAIL_ENCRYPTED_TOKEN"
-            )
+            raise GmailTokenMissingError("Encrypted Gmail token is not available")
 
     try:
         client_config = _client_config(settings)
@@ -96,7 +114,7 @@ def load_gmail_credentials(
             scopes=list(GMAIL_SCOPES),
         )
     except (OSError, UnicodeDecodeError, json.JSONDecodeError, KeyError, TypeError) as error:
-        raise RuntimeError(
+        raise GmailCredentialsInvalidError(
             "Google OAuth client credentials are invalid; expected an installed client"
         ) from error
 
@@ -104,12 +122,17 @@ def load_gmail_credentials(
 def _client_config(settings: Settings) -> dict:
     """Load OAuth client configuration from hosted env JSON or local file."""
 
-    if settings.gmail_credentials_json is not None:
-        raw = settings.gmail_credentials_json.get_secret_value()
-    elif settings.gmail_client_secrets_json is not None:
-        raw = settings.gmail_client_secrets_json.get_secret_value()
-    else:
-        raw = settings.gmail_credentials_path.read_text(encoding="utf-8")
+    try:
+        if settings.gmail_credentials_json is not None:
+            raw = settings.gmail_credentials_json.get_secret_value()
+        elif settings.gmail_client_secrets_json is not None:
+            raw = settings.gmail_client_secrets_json.get_secret_value()
+        else:
+            raw = settings.gmail_credentials_path.read_text(encoding="utf-8")
+    except FileNotFoundError as error:
+        raise GmailCredentialsMissingError(
+            "Google OAuth client credentials are not available"
+        ) from error
     return json.loads(raw)
 
 
@@ -127,7 +150,7 @@ def _load_refresh_token_from_db(settings: Settings) -> str | None:
         try:
             return _fernet(settings).decrypt(state.value.encode()).decode()
         except (InvalidToken, UnicodeDecodeError, ValueError) as error:
-            raise RuntimeError(
+            raise GmailTokenDecryptError(
                 "Database Gmail token is invalid; run token push again"
             ) from error
 
@@ -138,7 +161,7 @@ def refresh_credentials(credentials: Credentials) -> Credentials:
     try:
         credentials.refresh(_request())
     except RefreshError as error:
-        raise RuntimeError(
+        raise GmailTokenRevokedError(
             "Gmail authorization expired or was revoked; run scripts/gmail_login.py again"
         ) from error
     return credentials

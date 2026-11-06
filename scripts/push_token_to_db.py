@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from urllib.parse import urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -13,11 +14,17 @@ from app.gmail_auth import ENCRYPTED_TOKEN_PATH, _fernet
 from app.models import AppState
 
 
-def main() -> int:
+def main(token_path: Path = ENCRYPTED_TOKEN_PATH) -> int:
     try:
         settings = get_settings()
-        encrypted = ENCRYPTED_TOKEN_PATH.read_bytes()
-        _fernet(settings).decrypt(encrypted)
+        hostname = urlparse(settings.database_url).hostname or "unknown"
+        print(f"Database host: {hostname}")
+        if not token_path.is_file():
+            print("Error: no local token found")
+            return 1
+        encrypted = token_path.read_bytes()
+        fernet = _fernet(settings)
+        fernet.decrypt(encrypted).decode()
         ensure_schema()
         with SessionLocal() as session:
             state = session.get(AppState, "gmail_refresh_token")
@@ -27,10 +34,16 @@ def main() -> int:
             else:
                 state.value = value
             session.commit()
-        print("PASS: encrypted Gmail token stored in database")
+            stored = session.get(AppState, "gmail_refresh_token")
+            if stored is None:
+                print("Error: token read-back failed")
+                return 1
+            fernet.decrypt(stored.value.encode()).decode()
+        print("Token stored successfully")
+        print("Read-back OK")
         return 0
-    except Exception:
-        print("FAIL: could not store encrypted Gmail token")
+    except Exception as error:
+        print(f"Error: {type(error).__name__}")
         return 1
 
 

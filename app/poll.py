@@ -9,12 +9,22 @@ from datetime import datetime, timedelta, timezone
 from typing import Callable
 
 from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi.responses import JSONResponse
+from sqlalchemy.exc import OperationalError, SQLAlchemyError
 from sqlalchemy import select
 
 from app.categorizer import classify_email
 from app.config import Settings, get_settings
 from app.db import SessionLocal, ensure_schema
 from app.gmail import GmailClient, ParsedMessage
+from app.gmail_auth import (
+    GmailCredentialsInvalidError,
+    GmailCredentialsMissingError,
+    GmailTokenDecryptError,
+    GmailTokenMissingError,
+    GmailTokenRevokedError,
+)
+from app.llm.gemini_client import GeminiFailure
 from app.models import AppState, ConversationState, Email, ProcessedEvent
 from app.whatsapp.client import WhatsAppClient
 from app.whatsapp.webhook import window_expires_in, window_open, queue_notification
@@ -118,11 +128,7 @@ def _remember_view(db, owner: str, email: Email, payload: dict) -> None:
 async def poll_once(settings: Settings | None = None) -> dict[str, int | str]:
     settings = settings or get_settings()
     ensure_schema()
-    try:
-        gmail = (_gmail_factory or _default_gmail)(settings)
-    except FileNotFoundError:
-        logger.warning("Gmail credentials not configured yet; skipping poll")
-        return {"status": "skipped", "message": "Gmail credentials not configured yet"}
+    gmail = (_gmail_factory or _default_gmail)(settings)
     gemini = (_gemini_factory or _default_gemini)(settings)
     processed = 0
     failed = 0
@@ -135,7 +141,7 @@ async def poll_once(settings: Settings | None = None) -> dict[str, int | str]:
         except Exception:
             await _record_poll_failure(db, settings)
             db.commit()
-            return {"status": "error", "processed": 0, "failed": 1}
+            raise
         for parsed in messages:
             try:
                 marker = db.scalar(
@@ -167,7 +173,9 @@ async def poll_once(settings: Settings | None = None) -> dict[str, int | str]:
                 db.commit()
             except Exception:
                 db.rollback()
-                failed += 1
+                await _record_poll_failure(db, settings)
+                db.commit()
+                raise
         _set_state(db, "gmail_history_id", _current_history_id(gmail, history_id or str(time.time_ns())))
         _set_state(db, "poll_failures", "0")
         _set_state(db, "poll_failure_alert_sent", "false")
@@ -196,11 +204,11 @@ async def _record_poll_failure(db, settings: Settings) -> None:
         _set_state(db, "poll_failure_alert_sent", "true")
 
 
-@router.post("/cron/poll")
+@router.post("/cron/poll", response_model=None)
 async def cron_poll(
     x_cron_secret: str | None = Header(default=None),
     settings: Settings = Depends(get_settings),
-) -> dict[str, int | str]:
+) -> dict[str, int | str] | JSONResponse:
     expected = settings.cron_secret.get_secret_value()
     if not x_cron_secret or not hmac.compare_digest(x_cron_secret, expected):
         raise HTTPException(status_code=403, detail="invalid cron secret")
@@ -209,4 +217,49 @@ async def cron_poll(
     if now - _last_poll < 30:
         raise HTTPException(status_code=429, detail="poll rate limited")
     _last_poll = now
-    return await poll_once(settings)
+    request_id = secrets.token_hex(8)
+    try:
+        return await poll_once(settings)
+    except Exception as error:
+        reason_code = _poll_reason(error)
+        status_code = {
+            "db_unreachable": 503,
+            "schema_missing": 500,
+            "gmail_credentials_missing": 503,
+            "gmail_credentials_invalid": 500,
+            "gmail_token_missing": 503,
+            "gmail_token_decrypt_failed": 500,
+            "gmail_token_revoked": 401,
+            "gemini_error": 502,
+            "unknown": 500,
+        }[reason_code]
+        logger.error(
+            "poll_failed reason_code=%s exception_class=%s request_id=%s",
+            reason_code,
+            type(error).__name__,
+            request_id,
+        )
+        return JSONResponse(
+            status_code=status_code,
+            content={"status": "error", "reason_code": reason_code, "request_id": request_id},
+        )
+
+
+def _poll_reason(error: Exception) -> str:
+    if isinstance(error, OperationalError):
+        return "db_unreachable"
+    if isinstance(error, SQLAlchemyError):
+        return "schema_missing"
+    if isinstance(error, GmailCredentialsMissingError):
+        return "gmail_credentials_missing"
+    if isinstance(error, GmailCredentialsInvalidError):
+        return "gmail_credentials_invalid"
+    if isinstance(error, GmailTokenMissingError):
+        return "gmail_token_missing"
+    if isinstance(error, GmailTokenDecryptError):
+        return "gmail_token_decrypt_failed"
+    if isinstance(error, GmailTokenRevokedError):
+        return "gmail_token_revoked"
+    if isinstance(error, GeminiFailure) or error.__class__.__module__.startswith("app.llm"):
+        return "gemini_error"
+    return "unknown"

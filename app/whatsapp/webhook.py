@@ -65,10 +65,14 @@ async def receive_webhook(
     if len(body) > MAX_BODY_SIZE:
         raise HTTPException(status_code=413, detail="request body too large")
     signature = request.headers.get("x-hub-signature-256", "")
+    if not signature:
+        logger.info("whatsapp reason_code=signature_missing")
+        raise HTTPException(status_code=403, detail="invalid signature")
     expected = "sha256=" + hmac.new(
         settings.whatsapp_app_secret.get_secret_value().encode(), body, hashlib.sha256
     ).hexdigest()
-    if not signature or not hmac.compare_digest(signature, expected):
+    if not hmac.compare_digest(signature, expected):
+        logger.info("whatsapp reason_code=signature_invalid")
         raise HTTPException(status_code=403, detail="invalid signature")
     try:
         payload = json.loads(body)
@@ -76,6 +80,7 @@ async def receive_webhook(
         raise HTTPException(status_code=400, detail="malformed JSON") from None
     if not isinstance(payload, dict):
         raise HTTPException(status_code=400, detail="malformed payload")
+    logger.info("whatsapp reason_code=parsed_ok")
     background_tasks.add_task(process_payload, payload, settings)
     return {"status": "ok"}
 
@@ -87,16 +92,13 @@ async def process_payload(payload: dict[str, Any], settings: Settings | None = N
         with SessionLocal() as db:
             events = extract_events(payload)
             if not events:
-                logger.info('{"event":"whatsapp_message_ignored","reason":"no_supported_messages"}')
+                logger.info("whatsapp reason_code=unsupported_type")
             for event in events:
                 if not _is_owner(event.sender, settings.owner_whatsapp_number):
-                    logger.info(
-                        '{"event":"ignored_non_owner","sender_hash":"%s"}',
-                        _sender_hash(event.sender, settings),
-                    )
+                    logger.info("whatsapp reason_code=not_owner")
                     continue
                 if not _claim_event(db, event.message_id):
-                    logger.info('{"event":"whatsapp_message_ignored","reason":"duplicate_event"}')
+                    logger.info("whatsapp reason_code=duplicate")
                     continue
                 _set_state(db, "last_user_message_at", datetime.now(timezone.utc).isoformat())
                 db.flush()
@@ -106,12 +108,13 @@ async def process_payload(payload: dict[str, Any], settings: Settings | None = N
                     from app.bot.router import BotRouter
 
                     await BotRouter(settings=settings).handle(event)
+                    logger.info("whatsapp reason_code=reply_sent")
                 except Exception as error:
                     db.rollback()
                     logger.warning(
-                        '{"event":"whatsapp_reply_failed","sender_hash":"%s","error_type":"%s"}',
-                        _sender_hash(event.sender, settings),
-                        type(error).__name__,
+                        "whatsapp reason_code=reply_failed status_code=%s meta_error_code=%s",
+                        getattr(error, "status_code", "unavailable"),
+                        getattr(error, "error_code", "unavailable"),
                     )
     except Exception as error:
         logger.error(
@@ -129,7 +132,7 @@ def extract_events(payload: dict[str, Any]) -> list[IncomingEvent]:
             value = change.get("value", {}) if isinstance(change, dict) else {}
             for message in value.get("messages", []) if isinstance(value, dict) else []:
                 if not isinstance(message, dict) or not message.get("id") or not message.get("from"):
-                    logger.info('{"event":"whatsapp_message_ignored","reason":"malformed_message"}')
+                    logger.info("whatsapp reason_code=unsupported_type")
                     continue
                 kind = message.get("type")
                 if kind == "text" and isinstance(message.get("text"), dict):
@@ -137,18 +140,16 @@ def extract_events(payload: dict[str, Any]) -> list[IncomingEvent]:
                     if isinstance(text, str):
                         events.append(IncomingEvent(message["id"], message["from"], "text", text))
                     else:
-                        logger.info('{"event":"whatsapp_message_ignored","reason":"invalid_text_message"}')
+                        logger.info("whatsapp reason_code=unsupported_type")
                 elif kind == "interactive" and isinstance(message.get("interactive"), dict):
                     interactive = message["interactive"]
                     reply = interactive.get("list_reply") or interactive.get("button_reply")
                     if isinstance(reply, dict) and isinstance(reply.get("id"), str):
                         events.append(IncomingEvent(message["id"], message["from"], "interactive", reply["id"]))
                     else:
-                        logger.info(
-                            '{"event":"whatsapp_message_ignored","reason":"invalid_interactive_message"}'
-                        )
+                        logger.info("whatsapp reason_code=unsupported_type")
                 else:
-                    logger.info('{"event":"whatsapp_message_ignored","reason":"unsupported_message_type"}')
+                    logger.info("whatsapp reason_code=unsupported_type")
     return events
 
 
@@ -254,8 +255,14 @@ def _is_owner(sender: str, owner: str) -> bool:
     return bool(
         normalized_sender
         and normalized_owner
-        and normalized_sender == normalized_owner
+        and _pakistan_number(normalized_sender) == _pakistan_number(normalized_owner)
     )
+
+
+def _pakistan_number(value: str) -> str:
+    if value.startswith("0"):
+        return "92" + value[1:]
+    return value
 
 
 def _sender_hash(sender: str, settings: Settings | None = None) -> str:

@@ -114,6 +114,40 @@ JSON. `DRY_RUN` is enforced for the demo, so it does not archive, label, or send
 
 When deploying to Render, set the `PYTHON_VERSION` environment variable to match the Python version shown by your local preflight check. This keeps the server build on the same Python version as local development.
 
+## Troubleshooting production
+
+Use the protected status endpoint or the local environment-only check before
+debugging a poll:
+
+```powershell
+.venv\Scripts\python.exe scripts\check_deployment_state.py
+```
+
+The status values are booleans only. `database_reachable` and `tables_present`
+cover Neon connectivity and schema. `gmail_credentials_json_present_and_valid`
+checks the OAuth client JSON, while `gmail_token_present_in_db` and
+`gmail_token_decryptable_with_current_fernet_key` check the encrypted refresh
+token. The remaining values confirm WhatsApp mode, dry-run state, owner
+configuration, and required WhatsApp secrets are present.
+
+`/cron/poll` reason codes identify the next check: `db_unreachable` means verify
+`DATABASE_URL` and Neon availability; `schema_missing` means verify migrations
+or table creation; `gmail_credentials_missing` and
+`gmail_credentials_invalid` mean check `GMAIL_CREDENTIALS_JSON` or
+`GMAIL_CLIENT_SECRETS_JSON`; `gmail_token_missing` and
+`gmail_token_decrypt_failed` mean check the database token and `FERNET_KEY`;
+`gmail_token_revoked` means repeat Gmail authorization; `gemini_error` means
+check the Gemini key, model, quota, or API availability; and `unknown` means
+use the returned request ID with the server logs.
+
+WhatsApp logs use `signature_missing` or `signature_invalid` for webhook
+authentication, `not_owner` for an owner-number mismatch, `duplicate` for a
+replayed event, `unsupported_type` for an unsupported message, `parsed_ok` for
+accepted webhook JSON, `reply_sent` for a successful reply, and
+`reply_failed` for a Meta send failure. For `reply_failed`, only the HTTP
+status and Meta error code are logged; check the WhatsApp token, phone number
+ID, template/window rules, and Meta dashboard.
+
 ## Initial setup history
 
 1. Verified local prerequisites with `python --version` and `git --version`.

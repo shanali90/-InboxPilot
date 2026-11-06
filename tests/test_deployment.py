@@ -11,6 +11,8 @@ from app.gmail_auth import _client_config, _fernet, load_gmail_credentials
 from app.models import AppState
 from app.poll import _record_poll_failure
 from app.main import cron_ping
+from app.main import cron_status
+from scripts import push_token_to_db
 
 
 def values(**overrides: str) -> dict[str, str]:
@@ -126,3 +128,37 @@ def test_cron_ping_rejects_missing_secret() -> None:
     with pytest.raises(HTTPException) as error:
         cron_ping(None, Settings(_env_file=None, **values()))
     assert error.value.status_code == 403
+
+
+def test_cron_status_rejects_missing_secret() -> None:
+    from fastapi import HTTPException
+
+    with pytest.raises(HTTPException) as error:
+        cron_status(None, Settings(_env_file=None, **values()))
+    assert error.value.status_code == 403
+
+
+def test_push_token_reports_success_and_readback(monkeypatch, capsys, tmp_path: Path) -> None:
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    settings = Settings(_env_file=None, **values())
+    token_path = tmp_path / "token.bin"
+    token_path.write_bytes(_fernet(settings).encrypt(b"refresh-token"))
+    monkeypatch.setattr(push_token_to_db, "get_settings", lambda: settings)
+    monkeypatch.setattr(push_token_to_db, "SessionLocal", factory)
+    monkeypatch.setattr(push_token_to_db, "ensure_schema", lambda: None)
+
+    assert push_token_to_db.main(token_path) == 0
+    output = capsys.readouterr().out
+    assert "Token stored successfully" in output
+    assert "Read-back OK" in output
+    assert "refresh-token" not in output
+
+
+def test_push_token_reports_missing_local_token(monkeypatch, capsys, tmp_path: Path) -> None:
+    settings = Settings(_env_file=None, **values())
+    monkeypatch.setattr(push_token_to_db, "get_settings", lambda: settings)
+
+    assert push_token_to_db.main(tmp_path / "missing.bin") == 1
+    assert "Error: no local token found" in capsys.readouterr().out
