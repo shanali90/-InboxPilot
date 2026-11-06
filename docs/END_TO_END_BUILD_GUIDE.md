@@ -1,6 +1,6 @@
 # InboxPilot End-to-End Build Guide
 
-**Author and system architect:** Zulqarnain Hyder (Shan Ali)
+**Author: <AUTHOR NAME>**
 
 This guide describes a complete deployment using placeholders only. Never commit
 `.env`, OAuth client files, encrypted token files, database exports, or raw

@@ -1,9 +1,9 @@
 # InboxPilot
 
-**Author and system architect:** Zulqarnain Hyder (Shan Ali)
+**Author: <AUTHOR NAME>**
 
 InboxPilot is a self-hosted Gmail-to-WhatsApp assistant for secure inbox triage,
-designed and implemented by Zulqarnain Hyder (Shan Ali).
+designed for secure, owner-controlled inbox triage.
 It fetches unread Gmail messages, stores their full text in SQLite or PostgreSQL,
 classifies them into ten practical categories, and sends owner-only WhatsApp
 notifications. Reply drafting is human-in-the-loop: a draft is shown first and
@@ -57,11 +57,12 @@ Gmail and Gemini access still require operator-managed OAuth/API credentials, an
 the UI is intentionally minimal. Future work includes richer audit events, a
 Telegram adapter, deployment templates, and broader provider-level integration tests.
 
-## Windows development setup
+## 5-step quickstart for reviewers
 
 The project expects Python 3.12 or newer, PowerShell, and the checked-in dependency pins.
 
-1. Copy `.env.example` to `.env` and fill in each value. Do not commit `.env`.
+1. Copy `.env.example` to `.env`, keep `WHATSAPP_MODE=simulate` and
+   `DRY_RUN=true`, and use only local dummy values. Do not commit `.env`.
 2. Install dependencies into the existing virtual environment:
 
    ```powershell
@@ -80,11 +81,10 @@ The project expects Python 3.12 or newer, PowerShell, and the checked-in depende
    .venv\Scripts\python.exe -m uvicorn app.main:app --reload
    ```
 
-5. Check `http://127.0.0.1:8000/health`.
+5. Run `scripts\simulate_flow.py` and inspect the simulated approval flow.
 
-For reviewer setup, use `WHATSAPP_MODE=simulate`, `DRY_RUN=true`, and safe local
-dummy values first. Configure Gmail, Gemini, Meta WhatsApp, PostgreSQL, and
-Render only when the local tests and simulated approval flow pass.
+The development server can be started with
+`.venv\Scripts\python.exe -m uvicorn app.main:app --reload` when needed.
 
 Configuration is loaded through Pydantic Settings. The application does not print or log secret values. `GEMINI_MODEL` remains configurable through the environment and is never hardcoded.
 
@@ -134,9 +134,10 @@ JSON. `DRY_RUN` is enforced for the demo, so it does not archive, label, or send
 .venv\Scripts\python.exe scripts\classify_demo.py
 ```
 
-## Render deployment
+## Deployment
 
-When deploying to Render, set the `PYTHON_VERSION` environment variable to match the Python version shown by your local preflight check. This keeps the server build on the same Python version as local development.
+When deploying, set the `PYTHON_VERSION` environment variable to match the
+Python version shown by your local preflight check.
 
 For a complete zero-secret setup and deployment walkthrough, see
 [docs/END_TO_END_BUILD_GUIDE.md](docs/END_TO_END_BUILD_GUIDE.md). The internship
@@ -151,7 +152,7 @@ debugging a poll:
 .venv\Scripts\python.exe scripts\check_deployment_state.py
 ```
 
-For a deployed Render service, use the interactive live check. It asks for the
+For a deployed service, use the interactive live check. It asks for the
 base URL and secrets without echoing them or accepting them as command-line
 arguments:
 
@@ -217,3 +218,5 @@ recent events.
    - `.env.example` with documented variable placeholders.
 7. Added Phase 1 settings validation and SQLAlchemy models for emails, categories, drafts, processed events, and application state.
 8. Added pytest configuration and tests for settings validation, model creation, and relationships.
+
+Copyright (c) 2026 <AUTHOR NAME>. All rights reserved.

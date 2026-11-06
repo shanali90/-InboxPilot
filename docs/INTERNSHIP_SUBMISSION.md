@@ -1,14 +1,15 @@
 # InboxPilot Internship Submission
 
-**Author and system architect:** Zulqarnain Hyder (Shan Ali)
+**Author: <AUTHOR NAME>**
 
 ## Project title
 
 **InboxPilot: Secure Gmail Triage and WhatsApp Productivity Assistant**
 
-This submission package is authored and architected by Zulqarnain Hyder (Shan
-Ali). Reviewers can run it safely with simulated WhatsApp delivery and dry-run
-Gmail approvals before configuring any external credentials.
+This submission package was designed, directed, tested, and deployed by
+<AUTHOR NAME>, with AI coding assistants used for implementation help.
+Reviewers can run it safely with simulated WhatsApp delivery and dry-run Gmail
+approvals before configuring any external credentials.
 
 ## Problem statement
 
@@ -92,7 +93,8 @@ Recommended verification commands:
 .venv\Scripts\python.exe scripts\secret_scan.py
 ```
 
-The expected result is a passing test suite and a `PASS` result from the secret
+The current verification result is **87 passed**. The expected result is a
+passing test suite and a `PASS` result from the secret
 scanner. Before submission, inspect `git status --short` and confirm no
 environment files, credential files, token files, database files, or temporary
 test directories are staged.
@@ -106,3 +108,10 @@ test directories are staged.
 4. Run `scripts\simulate_flow.py` to inspect the end-to-end draft approval flow.
 5. For a hosted review, follow [END_TO_END_BUILD_GUIDE.md](END_TO_END_BUILD_GUIDE.md)
    and add secrets only through the deployment provider.
+
+## How it was built
+
+<AUTHOR NAME> designed the architecture, directed implementation, tested the
+behavior, and deployed the application. AI coding assistants were used for
+implementation help, review support, and test iteration; product decisions and
+release ownership remain with <AUTHOR NAME>.

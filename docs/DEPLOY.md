@@ -1,20 +1,21 @@
 # Render + Neon deployment
 
-This deployment is self-hosted. You own the Google, Gemini, Meta, Neon, and
-Render accounts and are responsible for every key, token, cost, and message.
+This deployment is self-hosted. You own the Google, Gemini, Meta, database, and
+hosting accounts and are responsible for every key, token, cost, and message.
 
 ## Neon
 
-1. Open the Neon Console and create a project.
+1. Open your managed PostgreSQL provider and create a project.
 2. Click **Connect**, choose the database and role, and copy the pooled
    connection string.
 3. Keep `sslmode=require&channel_binding=require` in the URL and store it as
-   Render's `DATABASE_URL`. The app normalizes `postgresql://` to psycopg.
+   hosting provider's `DATABASE_URL`. The app normalizes PostgreSQL URLs for
+   the configured driver.
 
 ## Render
 
 1. Push this private repository to GitHub.
-2. In Render, choose **New → Web Service**, connect the private repository, and
+2. In your hosting provider, create a web service, connect the private repository, and
    use the included `render.yaml` (or enter its build/start commands manually).
 3. Render's current Python documentation supports Python 3.14; this file pins
    `3.14.8`, the current default. Set the listed environment variables in
