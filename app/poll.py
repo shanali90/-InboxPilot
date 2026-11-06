@@ -93,6 +93,7 @@ def _from_parsed(message: ParsedMessage) -> Email:
         sender=message.sender,
         subject=message.subject,
         snippet=message.snippet,
+        body=message.body or message.snippet,
         list_unsubscribe=message.list_unsubscribe,
         precedence=message.precedence,
         auto_submitted=message.auto_submitted,
@@ -108,16 +109,28 @@ def _current_history_id(gmail: GmailClient, fallback: str) -> str:
 
 
 def _notification_payload(email: Email) -> dict:
-    token = f"view:{secrets.token_urlsafe(9)}"
+    view_token = _action_token("view", email.id)
+    reply_token = _action_token("reply", email.id)
+    archive_token = _action_token("archive", email.id)
     body = f"{email.subject[:100]}\n{(email.summary or '')[:500]}"
     return {
         "type": "interactive",
         "interactive": {
             "type": "button",
             "body": {"text": body[:1024]},
-            "action": {"buttons": [{"type": "reply", "reply": {"id": token, "title": "View"}}]},
+            "action": {
+                "buttons": [
+                    {"type": "reply", "reply": {"id": view_token, "title": "View"}},
+                    {"type": "reply", "reply": {"id": reply_token, "title": "Reply"}},
+                    {"type": "reply", "reply": {"id": archive_token, "title": "Archive"}},
+                ]
+            },
         },
     }
+
+
+def _action_token(action: str, target_id: int) -> str:
+    return f"{action}:{target_id}:{secrets.token_urlsafe(6)}"
 
 
 def _remember_view(db, owner: str, email: Email, payload: dict) -> None:
@@ -127,12 +140,15 @@ def _remember_view(db, owner: str, email: Email, payload: dict) -> None:
         state = ConversationState(owner=key)
         db.add(state)
         db.flush()
-    token = payload["interactive"]["action"]["buttons"][0]["reply"]["id"]
     try:
         rows = json.loads(state.row_tokens)
     except json.JSONDecodeError:
         rows = {}
-    rows[token] = str(email.id)
+    for button in payload.get("interactive", {}).get("action", {}).get("buttons", []):
+        token = button.get("reply", {}).get("id", "")
+        if token.startswith(("view:", "reply:", "archive:")):
+            action = token.split(":", 1)[0]
+            rows[token] = f"{email.id}:{action}"
     state.row_tokens = json.dumps(rows, separators=(",", ":"))
 
 
@@ -191,15 +207,14 @@ async def poll_once(settings: Settings | None = None) -> dict[str, int | str]:
                 db.add(ProcessedEvent(provider="gmail", event_id=parsed.gmail_message_id))
                 if email.action == "archive":
                     gmail.archive(email.gmail_message_id)
-                elif email.importance and email.importance >= 4 or email.reply_needed:
-                    stage = "notify_whatsapp"
-                    client = WhatsAppClient(settings)
-                    payload = _notification_payload(email)
-                    _remember_view(db, settings.owner_whatsapp_number, email, payload)
-                    if window_open(db):
-                        await client._send(settings.owner_whatsapp_number, payload)
-                    else:
-                        await queue_notification(db, settings.owner_whatsapp_number, payload, settings)
+                stage = "notify_whatsapp"
+                client = WhatsAppClient(settings)
+                payload = _notification_payload(email)
+                _remember_view(db, settings.owner_whatsapp_number, email, payload)
+                if window_open(db):
+                    await client._send(settings.owner_whatsapp_number, payload)
+                else:
+                    await queue_notification(db, settings.owner_whatsapp_number, payload, settings)
                 processed += 1
                 db.commit()
             except Exception as error:
@@ -226,7 +241,7 @@ async def poll_once(settings: Settings | None = None) -> dict[str, int | str]:
 
 def _fetch_initial_messages(gmail: GmailClient):
     try:
-        return gmail.fetch_recent(limit=20, newer_than_days=2)
+        return gmail.fetch_recent(limit=20, newer_than_days=2, unread_only=True)
     except TypeError:
         return gmail.fetch_recent()
 

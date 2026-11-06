@@ -72,6 +72,8 @@ def ensure_schema() -> None:
             connection.execute(text("ALTER TABLE emails ADD COLUMN sensitive_rule VARCHAR(64)"))
         if "auto_submitted" not in columns:
             connection.execute(text("ALTER TABLE emails ADD COLUMN auto_submitted VARCHAR(64)"))
+        if "body" not in columns:
+            connection.execute(text("ALTER TABLE emails ADD COLUMN body TEXT NOT NULL DEFAULT ''"))
         if "recipient" not in draft_columns:
             connection.execute(text("ALTER TABLE drafts ADD COLUMN recipient VARCHAR(320) NOT NULL DEFAULT ''"))
 

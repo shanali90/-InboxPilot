@@ -28,6 +28,7 @@ class Email(Base):
     sender: Mapped[str] = mapped_column(String(320), nullable=False)
     subject: Mapped[str] = mapped_column(String(998), nullable=False)
     snippet: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    body: Mapped[str] = mapped_column(Text, nullable=False, default="")
     list_unsubscribe: Mapped[str | None] = mapped_column(Text)
     precedence: Mapped[str | None] = mapped_column(String(32))
     auto_submitted: Mapped[str | None] = mapped_column(String(64))

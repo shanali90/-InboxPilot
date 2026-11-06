@@ -1,8 +1,11 @@
 # InboxPilot
 
-InboxPilot is a self-hosted Python email assistant that classifies Gmail,
-communicates with its owner through WhatsApp, and keeps high-risk actions behind
-explicit approval. `DRY_RUN=true` is the default.
+InboxPilot is a self-hosted Gmail-to-WhatsApp assistant for secure inbox triage.
+It fetches unread Gmail messages, stores their full text in SQLite or PostgreSQL,
+classifies them into ten practical categories, and sends owner-only WhatsApp
+notifications. Reply drafting is human-in-the-loop: a draft is shown first and
+cannot be sent until the owner explicitly approves it. `DRY_RUN=true` is the
+safe default.
 
 ## Architecture
 
@@ -22,15 +25,24 @@ flowchart LR
 - Owner-only signed WhatsApp webhook with paginated menus and 24-hour outbox handling.
 - Redacted, prompt-injection-resistant reply drafts with hash, recipient, and thread locks.
 - Dry-run approvals, pause kill switch, send caps, secret scanning, and local simulators.
+- Ten-category triage: Urgent & Priority, Work & Projects, Interviews & Careers,
+  Clients & Support, Finance & Billing, Security & Alerts, DevOps & Server Alerts,
+  Education & Internships, Newsletters & Updates, and General & Personal.
+- Full plain-text Gmail extraction with cleaned HTML fallback and a structured
+  Email Explainer for View actions.
 
 ## Security design
 
-Webhook signatures and owner normalization are checked before processing. Sensitive
+Webhook signatures use HMAC-SHA256 and owner normalization is checked before processing. Sensitive
 emails are handled deterministically and never sent to Gemini. Email text is
 delimited and redacted before prompts. Draft approval re-fetches the Gmail message,
 checks its original recipient and thread, hashes the exact draft, and respects
 no-reply, mailing-list, auto-submitted, pause, and dry-run safeguards. OAuth refresh
-tokens are encrypted at rest; credentials and environment files are ignored.
+tokens are encrypted at rest with Fernet; credentials and environment files are ignored.
+Prompt-injection defenses treat email content as untrusted data and keep it outside
+the system instructions. Reply approval re-fetches the original Gmail thread,
+validates the recipient, checks the draft hash, enforces send limits, and honors
+dry-run mode.
 
 ## Limitations and future work
 
@@ -93,7 +105,7 @@ To exercise the local signed webhook without contacting Meta:
 Send `hi` or `menu` to see categories, then choose a category and email. Use
 `Reply` to request a draft, `Edit` followed by an instruction to revise it, and
 `Approve & Send` to confirm. Other commands include `help`, `stats`, `pause`,
-`resume`, and `rebuild categories`. While paused, only commands are processed.
+`resume`, `poll`, `sync`, and `rebuild categories`. While paused, only commands are processed.
 The end-to-end dry-run flow can be exercised with:
 
 ```powershell
@@ -113,6 +125,10 @@ JSON. `DRY_RUN` is enforced for the demo, so it does not archive, label, or send
 ## Render deployment
 
 When deploying to Render, set the `PYTHON_VERSION` environment variable to match the Python version shown by your local preflight check. This keeps the server build on the same Python version as local development.
+
+For a complete zero-secret setup and deployment walkthrough, see
+[docs/END_TO_END_BUILD_GUIDE.md](docs/END_TO_END_BUILD_GUIDE.md). The internship
+submission summary is in [docs/INTERNSHIP_SUBMISSION.md](docs/INTERNSHIP_SUBMISSION.md).
 
 ## Troubleshooting production
 

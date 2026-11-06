@@ -11,7 +11,7 @@ from app.db import Base
 from app.gmail import ParsedMessage
 from app.gmail_auth import GmailTokenMissingError
 from app.models import ProcessedEvent
-from app.poll import cron_poll, poll_once
+from app.poll import _notification_payload, cron_poll, poll_once
 
 
 def _settings() -> Settings:
@@ -97,3 +97,20 @@ def test_cron_reports_missing_gmail_token(monkeypatch, caplog):
     assert response.status_code == 503
     assert b'"reason_code":"gmail_token_missing"' in response.body
     assert "reason_code=gmail_token_missing" in caplog.text
+
+
+def test_notification_has_target_bound_view_reply_archive_actions() -> None:
+    from app.models import Email
+
+    email = Email(
+        id=42,
+        gmail_message_id="message",
+        gmail_thread_id="thread",
+        sender="sender@example.com",
+        subject="Subject",
+        snippet="Snippet",
+        body="Full body",
+    )
+    buttons = _notification_payload(email)["interactive"]["action"]["buttons"]
+    assert [button["reply"]["title"] for button in buttons] == ["View", "Reply", "Archive"]
+    assert all(button["reply"]["id"].split(":")[1] == "42" for button in buttons)

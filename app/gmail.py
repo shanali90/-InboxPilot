@@ -1,4 +1,5 @@
 import base64
+from html.parser import HTMLParser
 import re
 from dataclasses import dataclass
 from email.message import EmailMessage
@@ -28,11 +29,30 @@ def _header(message: dict, name: str) -> str:
     return ""
 
 
+class _HTMLTextParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.parts: list[str] = []
+
+    def handle_data(self, data: str) -> None:
+        self.parts.append(data)
+
+
+def _html_to_text(value: str) -> str:
+    parser = _HTMLTextParser()
+    parser.feed(value)
+    return re.sub(r"\s+", " ", " ".join(parser.parts)).strip()
+
+
 def _decode_body(payload: dict) -> str:
     if payload.get("mimeType") == "text/plain" and payload.get("body", {}).get("data"):
         return base64.urlsafe_b64decode(payload["body"]["data"]).decode(
             "utf-8", errors="replace"
         )
+    if payload.get("mimeType") == "text/html" and payload.get("body", {}).get("data"):
+        encoded = payload["body"]["data"]
+        html = base64.urlsafe_b64decode(encoded).decode("utf-8", errors="replace")
+        return _html_to_text(html)
     for part in payload.get("parts", []):
         decoded = _decode_body(part)
         if decoded:
@@ -87,12 +107,19 @@ class GmailClient:
         }
         return [self.get_message(message_id) for message_id in ids]
 
-    def fetch_recent(self, limit: int = 50, newer_than_days: int | None = None) -> list[ParsedMessage]:
+    def fetch_recent(
+        self,
+        limit: int = 50,
+        newer_than_days: int | None = None,
+        unread_only: bool = False,
+    ) -> list[ParsedMessage]:
         """Fetch recent message metadata and bodies as a history-expiry fallback."""
 
         kwargs = {"userId": "me", "maxResults": limit}
         if newer_than_days is not None:
             kwargs["q"] = f"newer_than:{newer_than_days}d"
+        if unread_only:
+            kwargs["q"] = f"{kwargs.get('q', '')} is:unread".strip()
         response = self.service.users().messages().list(**kwargs).execute()
         return [self.get_message(item["id"]) for item in response.get("messages", [])[:limit]]
 

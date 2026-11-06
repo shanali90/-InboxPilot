@@ -98,3 +98,74 @@ def test_menu_email_mapping_and_dry_run_reply(monkeypatch):
     assert gemini.prompts
     assert gmail.sent == []
     assert "Would send (dry run)" in simulated_messages[-1].payload["text"]["body"]
+
+
+def test_menu_has_ten_categories_and_email_list_supports_ten(monkeypatch):
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    monkeypatch.setattr("app.bot.router.SessionLocal", factory)
+    simulated_messages.clear()
+    with Session(engine) as db:
+        category = Category(name="Work & Projects", description="Work")
+        db.add(category)
+        db.flush()
+        for index in range(10):
+            db.add(
+                Email(
+                    gmail_message_id=f"m-{index}",
+                    gmail_thread_id=f"t-{index}",
+                    sender="sender@example.com",
+                    subject=f"Subject {index}",
+                    snippet="Body",
+                    body="Full body",
+                    summary="Summary",
+                    category=category,
+                    received_at=datetime.now(timezone.utc),
+                )
+            )
+        db.commit()
+    router = BotRouter(_settings(), FakeGmail(None), FakeGemini())
+
+    async def run():
+        await router.handle(IncomingEvent("1", "+1234567890", "text", "menu"))
+
+    asyncio.run(run())
+    category_rows = simulated_messages[-1].payload["interactive"]["action"]["sections"][0]["rows"]
+    assert len(category_rows) == 10
+
+
+def test_reply_uses_polished_fallback_when_gemini_fails(monkeypatch):
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    monkeypatch.setattr("app.bot.router.SessionLocal", factory)
+    simulated_messages.clear()
+    with Session(engine) as db:
+        email = Email(
+            gmail_message_id="fallback",
+            gmail_thread_id="thread",
+            sender="Sender <sender@example.com>",
+            subject="Project update",
+            snippet="Please review the attached update.",
+            body="Please review the attached update and confirm by Friday.",
+        )
+        db.add(email)
+        db.commit()
+        email_id = email.id
+    router = BotRouter(_settings(), FakeGmail(None), None)
+
+    async def run():
+        with Session(engine) as db:
+            from app.bot.router import _state, _row_map
+
+            state = _state(db, "+1234567890")
+            state.selected_email_id = email_id
+            db.commit()
+        await router.handle(
+            IncomingEvent("1", "+1234567890", "interactive", f"reply:{email_id}:old")
+        )
+
+    asyncio.run(run())
+    draft_body = simulated_messages[-1].payload["interactive"]["body"]["text"]
+    assert "Thank you for your message" in draft_body

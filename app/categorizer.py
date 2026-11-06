@@ -43,6 +43,18 @@ RESERVED_CATEGORIES = {
     "finance": "Banking, payment, and transaction messages",
     "unclassified": "Messages that could not be classified",
 }
+DEFAULT_CATEGORIES = (
+    ("Urgent & Priority", "Time-sensitive messages requiring attention"),
+    ("Work & Projects", "Workstreams, tasks, and project coordination"),
+    ("Interviews & Careers", "Recruiting, interviews, and career opportunities"),
+    ("Clients & Support", "Client conversations and support requests"),
+    ("Finance & Billing", "Invoices, receipts, billing, and payments"),
+    ("Security & Alerts", "Account, login, and security notifications"),
+    ("DevOps & Server Alerts", "Deployments, incidents, and infrastructure"),
+    ("Education & Internships", "Courses, learning, and internship messages"),
+    ("Newsletters & Updates", "Newsletters, announcements, and product updates"),
+    ("General & Personal", "Personal and other useful messages"),
+)
 _SENDER_RULES = Path(__file__).parent / "rules" / "sensitive_senders.txt"
 
 
@@ -231,6 +243,20 @@ def _get_or_create_category(
         session.add(category)
         session.flush()
     return category
+
+
+def ensure_default_categories(session: Session) -> list[Category]:
+    existing = list(session.scalars(select(Category)))
+    result: list[Category] = []
+    for name, description in DEFAULT_CATEGORIES:
+        category = _category_match(name, existing)
+        if category is None:
+            category = Category(name=name, description=description)
+            session.add(category)
+            session.flush()
+            existing.append(category)
+        result.append(category)
+    return result
 
 
 def _finance_rule(sender: str, subject: str, rule_id: str | None) -> bool:
