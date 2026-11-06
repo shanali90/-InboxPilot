@@ -112,6 +112,59 @@ def test_live_check_advises_for_failed_mode_and_boolean() -> None:
     assert "redeploy" in text
 
 
+@pytest.mark.parametrize(
+    ("status_code", "advice"),
+    [
+        (401, "CRON_SECRET does not match Render"),
+        (403, "CRON_SECRET does not match Render"),
+        (404, "this endpoint is not deployed yet"),
+        (429, "wait a minute"),
+        (500, "server error or still starting"),
+        (502, "server error or still starting"),
+        (503, "server error or still starting"),
+        (504, "server error or still starting"),
+    ],
+)
+def test_live_check_http_status_advice(status_code: int, advice: str) -> None:
+    from scripts.check_live import _http_error_advice
+
+    assert advice in _http_error_advice(status_code)
+
+
+def test_live_check_http_error_prints_only_path_and_status() -> None:
+    from scripts.check_live import (
+        LiveCheckHTTPError,
+        _print_http_error,
+        _raise_for_status,
+    )
+
+    import io
+    from contextlib import redirect_stdout
+
+    output = io.StringIO()
+    with redirect_stdout(output):
+        _print_http_error(LiveCheckHTTPError("/cron/status", 403))
+    text = output.getvalue()
+    assert "/cron/status" in text
+    assert "403" in text
+    assert "response-body" not in text
+    assert "Authorization" not in text
+
+
+@pytest.mark.parametrize("status_code", [401, 403, 404, 429, 500, 502, 503, 504])
+def test_live_check_fake_http_response_keeps_only_status(status_code: int) -> None:
+    from scripts.check_live import LiveCheckHTTPError, _raise_for_status
+
+    class FakeResponse:
+        def __init__(self, status: int) -> None:
+            self.status_code = status
+
+    with pytest.raises(LiveCheckHTTPError) as error:
+        _raise_for_status(FakeResponse(status_code), "/cron/status")
+    assert error.value.endpoint_path == "/cron/status"
+    assert error.value.status_code == status_code
+
+
 @pytest.mark.asyncio
 async def test_meta_limits_are_enforced() -> None:
     client = WhatsAppClient(settings())

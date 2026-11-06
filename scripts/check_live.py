@@ -14,6 +14,13 @@ from getpass import getpass
 import httpx
 
 
+class LiveCheckHTTPError(RuntimeError):
+    def __init__(self, endpoint_path: str, status_code: int) -> None:
+        super().__init__(f"{endpoint_path} returned HTTP {status_code}")
+        self.endpoint_path = endpoint_path
+        self.status_code = status_code
+
+
 def build_signature(app_secret: str, body: bytes) -> str:
     digest = hmac.new(app_secret.encode(), body, hashlib.sha256).hexdigest()
     return f"sha256={digest}"
@@ -28,15 +35,38 @@ def _base_url() -> str:
 
 
 def _status(client: httpx.Client, base_url: str, cron_secret: str) -> dict:
+    endpoint_path = "/cron/status"
     response = client.get(
         f"{base_url}/cron/status",
         headers={"X-Cron-Secret": cron_secret},
     )
-    response.raise_for_status()
+    _raise_for_status(response, endpoint_path)
     payload = response.json()
     if not isinstance(payload, dict):
         raise ValueError("status response was not an object")
     return payload
+
+
+def _raise_for_status(response: httpx.Response, endpoint_path: str) -> None:
+    if response.status_code >= 400:
+        raise LiveCheckHTTPError(endpoint_path, response.status_code)
+
+
+def _http_error_advice(status_code: int) -> str:
+    if status_code in {401, 403}:
+        return "CRON_SECRET does not match Render"
+    if status_code == 404:
+        return "this endpoint is not deployed yet, wait for the newest deploy to be Live"
+    if status_code == 429:
+        return "wait a minute"
+    if status_code in {500, 502, 503, 504}:
+        return "server error or still starting, check Render Logs and wait for Live"
+    return "check the endpoint and Render deployment status"
+
+
+def _print_http_error(error: LiveCheckHTTPError) -> None:
+    print(f"HTTP error: {error.endpoint_path} returned status {error.status_code}")
+    print(f"What to fix: {_http_error_advice(error.status_code)}")
 
 
 def _print_status(payload: dict) -> None:
@@ -196,10 +226,8 @@ def _send_test_webhook(client: httpx.Client, base_url: str) -> None:
         content=body,
         headers={"X-Hub-Signature-256": build_signature(app_secret, body)},
     )
-    print(f"Test webhook HTTP status: {response.status_code}")
-    if response.is_error:
-        print("The test webhook request was rejected; check signature and webhook configuration.")
-        return
+    _raise_for_status(response, "/webhook/whatsapp")
+    print("Test webhook accepted with status 200")
     print("Waiting 10 seconds for background processing...")
     time.sleep(10)
 
@@ -214,13 +242,26 @@ def main() -> int:
         timeout = httpx.Timeout(10.0)
         with httpx.Client(timeout=timeout) as client:
             deadline = time.monotonic() + 90
+            timeout_retry_used = False
             while True:
                 try:
                     response = client.get(f"{base_url}/health")
                     if response.is_success:
                         break
-                except httpx.HTTPError:
-                    pass
+                except (httpx.ConnectError, httpx.TimeoutException):
+                    if not timeout_retry_used:
+                        timeout_retry_used = True
+                        print(
+                            "Connection timed out or the server may be asleep; "
+                            "retrying once in 20 seconds."
+                        )
+                        time.sleep(20)
+                        continue
+                    print(
+                        "Connection timed out after the automatic retry; "
+                        "the Render server may still be asleep or unavailable."
+                    )
+                    return 1
                 if time.monotonic() >= deadline:
                     print("Server did not become ready within 90 seconds.")
                     return 1
@@ -233,6 +274,9 @@ def main() -> int:
             _print_status(payload)
             _what_to_fix(payload)
         return 0
+    except LiveCheckHTTPError as error:
+        _print_http_error(error)
+        return 1
     except (httpx.HTTPError, ValueError, json.JSONDecodeError) as error:
         print(f"Live check failed: {type(error).__name__}")
         return 1
