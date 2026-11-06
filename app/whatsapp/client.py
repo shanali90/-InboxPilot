@@ -18,6 +18,33 @@ MAX_REPLY_BUTTONS = 3
 MAX_REPLY_BUTTON_TITLE = 20
 
 
+def _truncate(value: object, limit: int) -> str:
+    text = " ".join(str(value or "").split())
+    if len(text) <= limit:
+        return text
+    if limit <= 3:
+        return text[:limit]
+    return text[: limit - 3] + "..."
+
+
+def _interactive_fallback_text(payload: dict[str, Any]) -> str:
+    interactive = payload.get("interactive", {})
+    body = interactive.get("body", {}) if isinstance(interactive, dict) else {}
+    text = body.get("text", "") if isinstance(body, dict) else ""
+    lines = [_truncate(text, MAX_TEXT)] if text else []
+    action = interactive.get("action", {}) if isinstance(interactive, dict) else {}
+    for item in action.get("buttons", []) if isinstance(action, dict) else []:
+        reply = item.get("reply", {}) if isinstance(item, dict) else {}
+        title = reply.get("title") if isinstance(reply, dict) else None
+        if title:
+            lines.append(_truncate(title, MAX_TEXT))
+    for section in interactive.get("action", {}).get("sections", []) if isinstance(interactive, dict) else []:
+        for row in section.get("rows", []) if isinstance(section, dict) else []:
+            if row.get("title"):
+                lines.append(_truncate(row["title"], MAX_TEXT))
+    return "\n".join(lines)[:MAX_TEXT] or "InboxPilot could not display that menu."
+
+
 @dataclass(frozen=True)
 class SimulatedMessage:
     recipient: str
@@ -49,24 +76,29 @@ class WhatsAppClient:
         button: str,
         rows: list[dict[str, str]],
     ) -> dict[str, Any]:
-        _check_length("interactive body", body, MAX_INTERACTIVE_BODY)
-        _check_length("list button", button, MAX_LIST_BUTTON)
-        if len(rows) > MAX_LIST_ROWS:
-            raise ValueError("list rows must not exceed 10")
-        for row in rows:
-            _check_length("row title", row.get("title", ""), MAX_ROW_TITLE)
-            _check_length("row description", row.get("description", ""), MAX_ROW_DESCRIPTION)
+        safe_rows = []
+        for row in rows[:MAX_LIST_ROWS]:
             if not row.get("id"):
                 raise ValueError("each list row requires an id")
+            safe_rows.append(
+                {
+                    "id": _truncate(row["id"], 200),
+                    "title": _truncate(row.get("title", ""), MAX_ROW_TITLE),
+                    "description": _truncate(row.get("description", ""), MAX_ROW_DESCRIPTION),
+                }
+            )
         payload = {
             "type": "interactive",
             "interactive": {
                 "type": "list",
-                "body": {"text": body},
-                "action": {"button": button, "sections": [{"rows": rows}]},
+                "body": {"text": _truncate(body, MAX_INTERACTIVE_BODY)},
+                "action": {
+                    "button": _truncate(button, MAX_LIST_BUTTON),
+                    "sections": [{"title": "InboxPilot", "rows": safe_rows}],
+                },
             },
         }
-        return await self._send(recipient, payload)
+        return await self._send_interactive(recipient, payload)
 
     async def send_buttons(
         self,
@@ -74,24 +106,34 @@ class WhatsAppClient:
         body: str,
         buttons: list[dict[str, str]],
     ) -> dict[str, Any]:
-        _check_length("interactive body", body, MAX_INTERACTIVE_BODY)
-        if len(buttons) > MAX_REPLY_BUTTONS:
-            raise ValueError("reply buttons must not exceed 3")
         normalized = []
-        for button in buttons:
-            _check_length("reply button title", button.get("title", ""), MAX_REPLY_BUTTON_TITLE)
+        for button in buttons[:MAX_REPLY_BUTTONS]:
             if not button.get("id"):
                 raise ValueError("each reply button requires an id")
-            normalized.append({"type": "reply", "reply": button})
+            normalized.append(
+                {
+                    "type": "reply",
+                    "reply": {
+                        "id": _truncate(button["id"], 200),
+                        "title": _truncate(button.get("title", ""), MAX_REPLY_BUTTON_TITLE),
+                    },
+                }
+            )
         payload = {
             "type": "interactive",
             "interactive": {
                 "type": "button",
-                "body": {"text": body},
+                "body": {"text": _truncate(body, MAX_INTERACTIVE_BODY)},
                 "action": {"buttons": normalized},
             },
         }
-        return await self._send(recipient, payload)
+        return await self._send_interactive(recipient, payload)
+
+    async def _send_interactive(self, recipient: str, payload: dict[str, Any]) -> dict[str, Any]:
+        try:
+            return await self._send(recipient, payload)
+        except WhatsAppSendError:
+            return await self.send_text(recipient, _interactive_fallback_text(payload))
 
     async def send_template(
         self,

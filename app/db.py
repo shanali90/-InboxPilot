@@ -59,6 +59,9 @@ def ensure_schema() -> None:
     Base.metadata.create_all(engine)
     columns = {column["name"] for column in inspect(engine).get_columns("emails")}
     draft_columns = {column["name"] for column in inspect(engine).get_columns("drafts")}
+    conversation_columns = {
+        column["name"] for column in inspect(engine).get_columns("conversation_states")
+    }
     with engine.begin() as connection:
         if "classification_failure_reason" not in columns:
             connection.execute(
@@ -74,8 +77,16 @@ def ensure_schema() -> None:
             connection.execute(text("ALTER TABLE emails ADD COLUMN auto_submitted VARCHAR(64)"))
         if "body" not in columns:
             connection.execute(text("ALTER TABLE emails ADD COLUMN body TEXT NOT NULL DEFAULT ''"))
+        if "status" not in columns:
+            connection.execute(text("ALTER TABLE emails ADD COLUMN status VARCHAR(16) NOT NULL DEFAULT 'unread'"))
         if "recipient" not in draft_columns:
             connection.execute(text("ALTER TABLE drafts ADD COLUMN recipient VARCHAR(320) NOT NULL DEFAULT ''"))
+        if "awaiting_edit" not in conversation_columns:
+            connection.execute(text("ALTER TABLE conversation_states ADD COLUMN awaiting_edit BOOLEAN NOT NULL DEFAULT FALSE"))
+        if "edit_email_id" not in conversation_columns:
+            connection.execute(text("ALTER TABLE conversation_states ADD COLUMN edit_email_id INTEGER"))
+        if "current_draft_text" not in conversation_columns:
+            connection.execute(text("ALTER TABLE conversation_states ADD COLUMN current_draft_text TEXT"))
 
 
 def get_db() -> Generator[Session, None, None]:

@@ -30,6 +30,9 @@ flowchart LR
   Education & Internships, Newsletters & Updates, and General & Personal.
 - Full plain-text Gmail extraction with cleaned HTML fallback and a structured
   Email Explainer for View actions.
+- Meta-safe interactive payload sanitization with plain-text fallback delivery.
+- Email lifecycle tracking keeps viewed and draft emails active until approval,
+  archival, sending, or deletion.
 
 ## Security design
 
@@ -105,7 +108,9 @@ To exercise the local signed webhook without contacting Meta:
 Send `hi` or `menu` to see categories, then choose a category and email. Use
 `Reply` to request a draft, `Edit` followed by an instruction to revise it, and
 `Approve & Send` to confirm. Other commands include `help`, `stats`, `pause`,
-`resume`, `poll`, `sync`, and `rebuild categories`. While paused, only commands are processed.
+`resume`, `poll`, `sync`, and `rebuild categories`. Natural questions are answered
+using active inbox context, and edits persist across webhook requests. While paused,
+only commands are processed.
 The end-to-end dry-run flow can be exercised with:
 
 ```powershell

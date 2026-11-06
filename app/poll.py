@@ -207,6 +207,7 @@ async def poll_once(settings: Settings | None = None) -> dict[str, int | str]:
                 db.add(ProcessedEvent(provider="gmail", event_id=parsed.gmail_message_id))
                 if email.action == "archive":
                     gmail.archive(email.gmail_message_id)
+                    email.status = "archived"
                 stage = "notify_whatsapp"
                 client = WhatsAppClient(settings)
                 payload = _notification_payload(email)

@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.bot.router import BotRouter, DraftResponse
 from app.config import Settings
 from app.db import Base
-from app.models import Category, Email
+from app.models import Category, Draft, Email
 from app.whatsapp.client import simulated_messages
 from app.whatsapp.webhook import IncomingEvent
 
@@ -97,7 +97,10 @@ def test_menu_email_mapping_and_dry_run_reply(monkeypatch):
     asyncio.run(run())
     assert gemini.prompts
     assert gmail.sent == []
-    assert "Would send (dry run)" in simulated_messages[-1].payload["text"]["body"]
+    assert any(
+        "Approved (dry run)" in message.payload.get("text", {}).get("body", "")
+        for message in simulated_messages
+    )
 
 
 def test_menu_has_ten_categories_and_email_list_supports_ten(monkeypatch):
@@ -169,3 +172,108 @@ def test_reply_uses_polished_fallback_when_gemini_fails(monkeypatch):
     asyncio.run(run())
     draft_body = simulated_messages[-1].payload["interactive"]["body"]["text"]
     assert "Thank you for your message" in draft_body
+
+
+def test_edit_instruction_updates_draft_and_returns_actions(monkeypatch):
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    monkeypatch.setattr("app.bot.router.SessionLocal", factory)
+    simulated_messages.clear()
+    with Session(engine) as db:
+        email = Email(
+            gmail_message_id="edit",
+            gmail_thread_id="thread",
+            sender="Sender <sender@example.com>",
+            subject="Project update",
+            snippet="Please review.",
+            body="Please review and reply.",
+            status="draft",
+        )
+        db.add(email)
+        db.flush()
+        from app.bot.router import _state
+        state = _state(db, "+1234567890")
+        draft = Draft(
+            email_id=email.id,
+            body="Initial draft",
+            body_hash="a" * 64,
+            recipient="sender@example.com",
+        )
+        db.add(draft)
+        db.flush()
+        state.pending_draft_id = draft.id
+        state.awaiting_edit = True
+        state.edit_email_id = email.id
+        db.commit()
+    router = BotRouter(_settings(), FakeGmail(None), FakeGemini())
+
+    asyncio.run(
+        router.handle(
+            IncomingEvent("1", "+1234567890", "text", "Make it shorter and ask to meet Tuesday")
+        )
+    )
+    payload = simulated_messages[-1].payload["interactive"]
+    assert {button["reply"]["title"] for button in payload["action"]["buttons"]} == {
+        "Approve & Send",
+        "Edit",
+        "Cancel",
+    }
+
+
+def test_natural_question_gets_helpful_response(monkeypatch):
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    monkeypatch.setattr("app.bot.router.SessionLocal", factory)
+    simulated_messages.clear()
+    router = BotRouter(_settings(), FakeGmail(None), FakeGemini())
+
+    asyncio.run(
+        router.handle(
+            IncomingEvent("1", "+1234567890", "text", "Which emails need my attention?")
+        )
+    )
+    payload = simulated_messages[-1].payload["interactive"]
+    assert "Menu" in {
+        button["reply"]["title"] for button in payload["action"]["buttons"]
+    }
+
+
+def test_viewed_email_remains_active_until_approval(monkeypatch):
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    monkeypatch.setattr("app.bot.router.SessionLocal", factory)
+    simulated_messages.clear()
+    with Session(engine) as db:
+        category = Category(name="Work", description="Work")
+        db.add(category)
+        db.flush()
+        email = Email(
+            gmail_message_id="life",
+            gmail_thread_id="thread",
+            sender="sender@example.com",
+            subject="Lifecycle",
+            snippet="Body",
+            body="Body",
+            category=category,
+            status="viewed",
+        )
+        db.add(email)
+        db.commit()
+        category_id = category.id
+        email_id = email.id
+    router = BotRouter(_settings(), FakeGmail(None), FakeGemini())
+
+    async def show_category():
+        with Session(engine) as db:
+            await router._send_emails(db, "+1234567890", category_id, 0)
+
+    asyncio.run(show_category())
+    assert simulated_messages[-1].payload["interactive"]["action"]["sections"][0]["rows"]
+    with Session(engine) as db:
+        db.get(Email, email_id).status = "approved"
+        db.commit()
+    asyncio.run(show_category())
+    assert "no stored emails" in simulated_messages[-1].payload["text"]["body"]

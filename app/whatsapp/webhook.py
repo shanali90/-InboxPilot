@@ -194,7 +194,7 @@ def _exception_reason(error: Exception) -> str:
         return "whatsapp_auth_failed"
     if isinstance(error, (ConnectionError, TimeoutError)):
         return "whatsapp_unreachable"
-    return "reply_handler_failed"
+    return "processing_failed"
 
 
 def extract_events(payload: dict[str, Any]) -> list[IncomingEvent]:

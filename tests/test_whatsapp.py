@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app.config import Settings
 from app.db import Base
 from app.models import AppState, ProcessedEvent
-from app.whatsapp.client import WhatsAppClient
+from app.whatsapp.client import WhatsAppClient, simulated_messages
 from app.whatsapp.webhook import (
     _is_owner,
     extract_events,
@@ -202,10 +202,34 @@ async def test_meta_limits_are_enforced() -> None:
     client = WhatsAppClient(settings())
     with pytest.raises(ValueError, match="4096"):
         await client.send_text("123", "x" * 4097)
-    with pytest.raises(ValueError, match="10"):
-        await client.send_list("123", "body", "open", [{"id": str(i), "title": "x"} for i in range(11)])
-    with pytest.raises(ValueError, match="3"):
-        await client.send_buttons("123", "body", [{"id": str(i), "title": "x"} for i in range(4)])
+    await client.send_list("123", "body", "open", [{"id": str(i), "title": "x"} for i in range(11)])
+    await client.send_buttons("123", "body", [{"id": str(i), "title": "x"} for i in range(4)])
+
+
+@pytest.mark.asyncio
+async def test_interactive_payloads_are_safely_truncated() -> None:
+    simulated_messages.clear()
+    client = WhatsAppClient(settings())
+    await client.send_list(
+        "123",
+        "b" * 1500,
+        "button" * 10,
+        [{"id": "i" * 250, "title": "t" * 40, "description": "d" * 100}],
+    )
+    payload = simulated_messages[-1].payload["interactive"]
+    assert len(payload["body"]["text"]) == 1024
+    assert len(payload["action"]["button"]) == 20
+    assert len(payload["action"]["sections"][0]["title"]) <= 24
+    row = payload["action"]["sections"][0]["rows"][0]
+    assert len(row["id"]) == 200
+    assert len(row["title"]) == 24
+    assert row["title"].endswith("...")
+    assert len(row["description"]) == 72
+
+    await client.send_buttons("123", "body", [{"id": str(i), "title": "x" * 30} for i in range(5)])
+    buttons = simulated_messages[-1].payload["interactive"]["action"]["buttons"]
+    assert len(buttons) == 3
+    assert all(len(item["reply"]["title"]) == 20 for item in buttons)
 
 
 def test_window_open_and_expiry() -> None:
