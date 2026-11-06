@@ -139,6 +139,14 @@ to the owner’s phone if the deployment is configured correctly:
 .venv\Scripts\python.exe scripts\check_live.py --send-test-webhook
 ```
 
+For the protected outbound check, use `--selftest`. It first attempts a
+free-form message and falls back to the configured template when the
+24-hour window is closed. This can send a real WhatsApp reply:
+
+```powershell
+.venv\Scripts\python.exe scripts\check_live.py --selftest
+```
+
 The status values are booleans only. `database_reachable` and `tables_present`
 cover Neon connectivity and schema. `gmail_credentials_json_present_and_valid`
 checks the OAuth client JSON, while `gmail_token_present_in_db` and
@@ -163,6 +171,10 @@ accepted webhook JSON, `reply_sent` for a successful reply, and
 `reply_failed` for a Meta send failure. For `reply_failed`, only the HTTP
 status and Meta error code are logged; check the WhatsApp token, phone number
 ID, template/window rules, and Meta dashboard.
+Webhook background failures use `reply_handler_failed`, while `bad_json`,
+`status_update_ignored`, and `verify_failed` identify rejected or non-message
+payloads. Poll failures also include a safe stage and exception class in the
+recent events.
 
 ## Initial setup history
 

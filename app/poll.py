@@ -35,6 +35,11 @@ logger = logging.getLogger(__name__)
 _last_poll = 0.0
 _gmail_factory: Callable[[Settings], GmailClient] | None = None
 _gemini_factory = None
+POLL_TIMEOUT_SECONDS = 25
+
+
+class PollTimeoutError(TimeoutError):
+    pass
 
 
 def configure_poll_factories(gmail_factory, gemini_factory) -> None:
@@ -60,6 +65,11 @@ def _default_gemini(settings: Settings):
         timeout_seconds=settings.gemini_timeout_seconds,
         requests_per_minute=settings.gemini_requests_per_minute,
         max_text_length=settings.gemini_max_text_length,
+        fallback_models=[
+            item.strip()
+            for item in settings.gemini_fallback_models.split(",")
+            if item.strip()
+        ],
     )
 
 
@@ -128,7 +138,14 @@ def _remember_view(db, owner: str, email: Email, payload: dict) -> None:
 
 async def poll_once(settings: Settings | None = None) -> dict[str, int | str]:
     settings = settings or get_settings()
+    deadline = time.monotonic() + POLL_TIMEOUT_SECONDS
+
+    def check_deadline() -> None:
+        if time.monotonic() >= deadline:
+            raise PollTimeoutError("poll deadline exceeded")
+
     ensure_schema()
+    check_deadline()
     gmail = (_gmail_factory or _default_gmail)(settings)
     gemini = (_gemini_factory or _default_gemini)(settings)
     processed = 0
@@ -138,12 +155,23 @@ async def poll_once(settings: Settings | None = None) -> dict[str, int | str]:
             return {"status": "paused", "processed": 0, "failed": 0}
         history_id = _state(db, "gmail_history_id")
         try:
-            messages = gmail.fetch_history(history_id) if history_id else gmail.fetch_recent()
-        except Exception:
-            await _record_poll_failure(db, settings)
+            messages = (
+                gmail.fetch_history(history_id)
+                if history_id
+                else _fetch_initial_messages(gmail)
+            )
+        except Exception as error:
+            await _record_poll_failure(db, settings, error, "fetch_history")
             db.commit()
             raise
         for parsed in messages:
+            try:
+                check_deadline()
+            except Exception as error:
+                await _record_poll_failure(db, settings, error, "fetch_history")
+                db.commit()
+                raise
+            stage = "db_write"
             try:
                 marker = db.scalar(
                     select(ProcessedEvent).where(
@@ -158,11 +186,13 @@ async def poll_once(settings: Settings | None = None) -> dict[str, int | str]:
                     email = _from_parsed(parsed)
                     db.add(email)
                     db.flush()
+                stage = "gemini_call"
                 classify_email(db, email, gemini)
                 db.add(ProcessedEvent(provider="gmail", event_id=parsed.gmail_message_id))
                 if email.action == "archive":
                     gmail.archive(email.gmail_message_id)
                 elif email.importance and email.importance >= 4 or email.reply_needed:
+                    stage = "notify_whatsapp"
                     client = WhatsAppClient(settings)
                     payload = _notification_payload(email)
                     _remember_view(db, settings.owner_whatsapp_number, email, payload)
@@ -172,11 +202,12 @@ async def poll_once(settings: Settings | None = None) -> dict[str, int | str]:
                         await queue_notification(db, settings.owner_whatsapp_number, payload, settings)
                 processed += 1
                 db.commit()
-            except Exception:
+            except Exception as error:
                 db.rollback()
-                await _record_poll_failure(db, settings)
+                await _record_poll_failure(db, settings, error, stage)
                 db.commit()
-                raise
+                failed += 1
+                continue
         _set_state(db, "gmail_history_id", _current_history_id(gmail, history_id or str(time.time_ns())))
         _set_state(db, "poll_failures", "0")
         _set_state(db, "poll_failure_alert_sent", "false")
@@ -193,9 +224,32 @@ async def poll_once(settings: Settings | None = None) -> dict[str, int | str]:
     return {"status": "ok", "processed": processed, "failed": failed}
 
 
-async def _record_poll_failure(db, settings: Settings) -> None:
+def _fetch_initial_messages(gmail: GmailClient):
+    try:
+        return gmail.fetch_recent(limit=20, newer_than_days=2)
+    except TypeError:
+        return gmail.fetch_recent()
+
+
+async def _record_poll_failure(
+    db, settings: Settings, error: Exception | None = None, stage: str = "unknown"
+) -> None:
     failures = int(_state(db, "poll_failures") or "0") + 1
     _set_state(db, "poll_failures", str(failures))
+    if error is not None:
+        record_recent_event(
+            "poll",
+            _poll_reason(error),
+            db=db,
+            stage=stage,
+            exception_class=type(error).__name__,
+            status_code=_http_status(error),
+        )
+        logger.error(
+            "poll_failed stage=%s exception_class=%s",
+            stage,
+            type(error).__name__,
+        )
     if failures == 3 and _state(db, "poll_failure_alert_sent") != "true":
         payload = {
             "type": "text",
@@ -235,7 +289,7 @@ async def cron_poll(
             "gmail_token_revoked": 401,
             "gemini_error": 502,
             "unknown": 500,
-        }[reason_code]
+        }.get(reason_code, 500)
         logger.error(
             "poll_failed reason_code=%s exception_class=%s request_id=%s",
             reason_code,
@@ -250,6 +304,8 @@ async def cron_poll(
 
 
 def _poll_reason(error: Exception) -> str:
+    if isinstance(error, PollTimeoutError):
+        return "poll_timeout"
     if isinstance(error, OperationalError):
         return "db_unreachable"
     if isinstance(error, SQLAlchemyError):
@@ -265,8 +321,19 @@ def _poll_reason(error: Exception) -> str:
     if isinstance(error, GmailTokenRevokedError):
         return "gmail_token_revoked"
     if isinstance(error, GeminiFailure) or error.__class__.__module__.startswith("app.llm"):
+        status = getattr(error.cause, "code", None) if isinstance(error, GeminiFailure) else None
+        if status == 404:
+            return "gemini_model_not_found"
+        if status in {429, 503}:
+            return "gemini_busy"
         return "gemini_error"
     return "unknown"
+
+
+def _http_status(error: Exception) -> int | None:
+    response = getattr(error, "resp", None)
+    status = getattr(response, "status", None) or getattr(error, "status_code", None)
+    return status if isinstance(status, int) else None
 
 
 def _record_poll_event(reason_code: str) -> None:

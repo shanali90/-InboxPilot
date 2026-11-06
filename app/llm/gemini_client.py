@@ -32,10 +32,12 @@ class GeminiClient:
         requests_per_minute: int = 10,
         max_text_length: int = 12_000,
         client: object | None = None,
+        fallback_models: list[str] | None = None,
     ) -> None:
         if requests_per_minute < 1:
             raise ValueError("requests_per_minute must be positive")
         self.model = model
+        self.fallback_models = [item for item in (fallback_models or []) if item and item != model]
         self.timeout_seconds = timeout_seconds
         self.max_text_length = max_text_length
         self._requests_per_minute = requests_per_minute
@@ -70,6 +72,20 @@ class GeminiClient:
         """Generate and validate JSON, retrying once after schema validation failure."""
 
         bounded_prompt = prompt[: self.max_text_length]
+        last_error: Exception | None = None
+        models = [self.model, *self.fallback_models]
+        for model in models:
+            self.model = model
+            try:
+                return self._generate_with_validation(bounded_prompt, response_model)
+            except GeminiFailure as error:
+                last_error = error
+                status = getattr(error.cause, "code", None)
+                if status not in {404, 429, 503}:
+                    raise
+        raise GeminiFailure("all_models_failed", last_error) from last_error
+
+    def _generate_with_validation(self, bounded_prompt: str, response_model: type[T]) -> T:
         last_error: Exception | None = None
         for attempt in range(2):
             self._wait_for_slot()

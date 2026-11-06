@@ -19,6 +19,9 @@ class Settings(BaseSettings):
 
     gemini_api_key: SecretStr = Field(validation_alias="GEMINI_API_KEY")
     gemini_model: str = Field(validation_alias="GEMINI_MODEL", min_length=1)
+    gemini_fallback_models: str = Field(
+        default="", validation_alias="GEMINI_FALLBACK_MODELS"
+    )
     database_url: str = Field(validation_alias="DATABASE_URL", min_length=1)
     owner_whatsapp_number: str = Field(
         validation_alias="OWNER_WHATSAPP_NUMBER", min_length=1

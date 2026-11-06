@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
 from app.db import SessionLocal, ensure_schema, get_db
-from app.diagnostics import record_recent_event
+from app.diagnostics import increment_requests_received, record_recent_event
 from app.models import AppState, Outbox, ProcessedEvent
 from app.whatsapp.client import WhatsAppClient
 
@@ -44,15 +44,19 @@ async def verify_webhook(
 ) -> PlainTextResponse:
     if mode is None or verify_token is None or challenge is None:
         logger.info("whatsapp_verification reason_code=missing_params")
+        _record_webhook_event("verify_failed")
         raise HTTPException(status_code=403, detail="invalid verification request")
     if mode != "subscribe":
         logger.info("whatsapp_verification reason_code=wrong_mode")
+        _record_webhook_event("verify_failed")
         raise HTTPException(status_code=403, detail="invalid verification mode")
     expected = settings.whatsapp_verify_token.get_secret_value().strip()
     if not hmac.compare_digest(verify_token, expected):
         logger.info("whatsapp_verification reason_code=token_mismatch")
+        _record_webhook_event("verify_failed")
         raise HTTPException(status_code=403, detail="invalid verification token")
     logger.info("whatsapp_verification reason_code=ok")
+    _record_webhook_event("verify_ok")
     return PlainTextResponse(challenge, status_code=200)
 
 
@@ -62,8 +66,10 @@ async def receive_webhook(
     background_tasks: BackgroundTasks,
     settings: Settings = Depends(get_settings),
 ) -> dict[str, str]:
+    increment_requests_received()
     body = await request.body()
     if len(body) > MAX_BODY_SIZE:
+        _record_webhook_event("bad_json")
         raise HTTPException(status_code=413, detail="request body too large")
     signature = request.headers.get("x-hub-signature-256", "")
     if not signature:
@@ -80,8 +86,12 @@ async def receive_webhook(
     try:
         payload = json.loads(body)
     except (UnicodeDecodeError, json.JSONDecodeError):
+        logger.info("whatsapp reason_code=bad_json")
+        _record_webhook_event("bad_json")
         raise HTTPException(status_code=400, detail="malformed JSON") from None
     if not isinstance(payload, dict):
+        logger.info("whatsapp reason_code=bad_json")
+        _record_webhook_event("bad_json")
         raise HTTPException(status_code=400, detail="malformed payload")
     logger.info("whatsapp reason_code=parsed_ok")
     _record_webhook_event("parsed_ok")
@@ -96,8 +106,20 @@ async def process_payload(payload: dict[str, Any], settings: Settings | None = N
         with SessionLocal() as db:
             events = extract_events(payload)
             if not events:
-                logger.info("whatsapp reason_code=unsupported_type")
-                record_recent_event("webhook", "unsupported_type", db=db)
+                reason = (
+                    "status_update_ignored"
+                    if any(
+                        isinstance(change, dict)
+                        and isinstance(change.get("value"), dict)
+                        and change["value"].get("statuses")
+                        for entry in payload.get("entry", [])
+                        if isinstance(entry, dict)
+                        for change in entry.get("changes", [])
+                    )
+                    else "unsupported_type"
+                )
+                logger.info("whatsapp reason_code=%s", reason)
+                record_recent_event("webhook", reason, db=db)
                 db.commit()
             for event in events:
                 if not _is_owner(event.sender, settings.owner_whatsapp_number):
@@ -113,8 +135,6 @@ async def process_payload(payload: dict[str, Any], settings: Settings | None = N
                 _set_state(db, "last_user_message_at", datetime.now(timezone.utc).isoformat())
                 db.flush()
                 try:
-                    await _deliver_outbox(db, event.sender, settings)
-                    db.commit()
                     from app.bot.router import BotRouter
 
                     await BotRouter(settings=settings).handle(event)
@@ -125,6 +145,29 @@ async def process_payload(payload: dict[str, Any], settings: Settings | None = N
                     db.rollback()
                     status_code = getattr(error, "status_code", None)
                     meta_error_code = getattr(error, "error_code", None)
+                    reason_code = _exception_reason(error)
+                    record_recent_event(
+                        "webhook",
+                        reason_code,
+                        db=db,
+                        exception_class=type(error).__name__,
+                    )
+                    logger.warning(
+                        "whatsapp reason_code=%s exception_class=%s",
+                        reason_code,
+                        type(error).__name__,
+                    )
+                    try:
+                        await WhatsAppClient(settings).send_text(
+                            event.sender,
+                            f"InboxPilot is online. I had a problem loading your menu "
+                            f"(code: {reason_code}).",
+                        )
+                    except Exception as fallback_error:
+                        logger.warning(
+                            "whatsapp reason_code=reply_failed exception_class=%s",
+                            type(fallback_error).__name__,
+                        )
                     logger.warning(
                         "whatsapp reason_code=reply_failed status_code=%s meta_error_code=%s",
                         status_code if status_code is not None else "unavailable",
@@ -136,11 +179,22 @@ async def process_payload(payload: dict[str, Any], settings: Settings | None = N
                         status_code=status_code if isinstance(status_code, int) else None,
                         meta_error_code=meta_error_code if isinstance(meta_error_code, int) else None,
                     )
+                    db.commit()
     except Exception as error:
         logger.error(
             '{"event":"whatsapp_processing_failed","error_type":"%s"}',
             type(error).__name__,
         )
+
+
+def _exception_reason(error: Exception) -> str:
+    if getattr(error, "error_code", None) == 131047:
+        return "outside_window"
+    if getattr(error, "status_code", None) in {401, 403}:
+        return "whatsapp_auth_failed"
+    if isinstance(error, (ConnectionError, TimeoutError)):
+        return "whatsapp_unreachable"
+    return "reply_handler_failed"
 
 
 def extract_events(payload: dict[str, Any]) -> list[IncomingEvent]:

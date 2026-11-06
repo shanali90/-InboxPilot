@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import datetime, timezone
 import json
+import re
 from typing import Any
 
 from sqlalchemy import inspect, text
@@ -35,6 +36,17 @@ REQUIRED_TABLES = {
 }
 RECENT_EVENTS_KEY = "recent_events"
 MAX_RECENT_EVENTS = 30
+_requests_received = 0
+
+
+def increment_requests_received() -> int:
+    global _requests_received
+    _requests_received += 1
+    return _requests_received
+
+
+def requests_received() -> int:
+    return _requests_received
 
 
 def whatsapp_mode_value(settings: Any) -> str:
@@ -56,17 +68,35 @@ def record_recent_event(
     db: Session | None = None,
     status_code: int | None = None,
     meta_error_code: int | None = None,
+    stage: str | None = None,
+    exception_class: str | None = None,
 ) -> None:
+    safe_event_type = (
+        event_type
+        if isinstance(event_type, str) and re.fullmatch(r"[a-z0-9_]{1,32}", event_type)
+        else "unknown"
+    )
     event: dict[str, Any] = {
         "timestamp_utc": datetime.now(timezone.utc).isoformat(),
-        "event_type": event_type,
-        "reason_code": reason_code,
+        "event_type": safe_event_type,
+        "reason_code": reason_code
+        if isinstance(reason_code, str) and re.fullmatch(r"[a-z0-9_]{1,64}", reason_code)
+        else "unknown",
     }
-    if reason_code == "reply_failed":
-        if status_code is not None:
+    if event["reason_code"] == "reply_failed" or safe_event_type == "selftest":
+        if isinstance(status_code, int):
             event["status_code"] = status_code
-        if meta_error_code is not None:
+        if isinstance(meta_error_code, int):
             event["meta_error_code"] = meta_error_code
+    if stage is not None and isinstance(stage, str) and re.fullmatch(r"[a-z0-9_]{1,64}", stage):
+        event["stage"] = stage
+    if exception_class is not None:
+        value = exception_class if isinstance(exception_class, str) else type(exception_class).__name__
+        event["exception_class"] = (
+            value if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,63}", value) else "Exception"
+        )
+    if safe_event_type == "poll" and isinstance(status_code, int):
+        event["status_code"] = status_code
 
     owns_session = db is None
     if owns_session:

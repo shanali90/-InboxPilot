@@ -89,6 +89,38 @@ def test_live_check_builds_meta_signature() -> None:
     )
 
 
+def test_live_check_secret_input_reports_source_without_value(monkeypatch, capsys) -> None:
+    from scripts.check_live import _read_secret
+
+    monkeypatch.setenv("CRON_SECRET", "  'secret-value'\r\n")
+    value, source = _read_secret("CRON_SECRET", "unused")
+    assert value == "secret-value"
+    assert source == "environment"
+    output = capsys.readouterr().out
+    assert "length=12" in output
+    assert "secret-value" not in output
+
+
+def test_recent_event_rejects_sensitive_shaped_values() -> None:
+    from app.diagnostics import record_recent_event, recent_events
+
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    with Session(engine) as db:
+        record_recent_event(
+            "+923001234567",
+            "token-value",
+            db=db,
+            exception_class="secret-token-value",
+        )
+        db.commit()
+        event = recent_events(db)[-1]
+    serialized = json.dumps(event)
+    assert "923001234567" not in serialized
+    assert "token-value" not in serialized
+    assert "secret-token-value" not in serialized
+
+
 def test_live_check_advises_for_failed_mode_and_boolean() -> None:
     from scripts.check_live import _what_to_fix
 

@@ -20,7 +20,7 @@ from app.gmail import GmailClient, ParsedMessage
 from app.models import AppState, Category, ConversationState, Draft, Email
 from app.redact import redact_text
 from app.whatsapp.client import WhatsAppClient
-from app.whatsapp.webhook import IncomingEvent, queue_notification
+from app.whatsapp.webhook import IncomingEvent, queue_notification, window_status
 
 
 class DraftResponse(BaseModel):
@@ -117,6 +117,12 @@ class BotRouter:
                     return
                 if command in {"hi", "menu", "مین", "مینو", "قائمة"}:
                     await self._send_categories(db, event.sender, 0)
+                elif command in {"status", "window"}:
+                    await self.whatsapp.send_text(
+                        event.sender,
+                        f"InboxPilot online. {window_status(db)}. "
+                        "Say 'rebuild categories' to rebuild categories.",
+                    )
                 elif command in {"help", "مدد"}:
                     await self.whatsapp.send_text(event.sender, "Commands: menu, help, stats, pause, resume, rebuild categories.")
                 elif command in {"stats", "stat", "اعداد", "احصائيات"}:
@@ -137,10 +143,22 @@ class BotRouter:
         categories = list(
             db.scalars(
                 select(Category)
-                .where(select(func.count(Email.id)).where(Email.category_id == Category.id).scalar_subquery() > 0)
+                .where(
+                    select(func.count(Email.id))
+                    .where(Email.category_id == Category.id)
+                    .scalar_subquery()
+                    > 0
+                )
                 .order_by(Category.name)
             )
         )
+        if not categories:
+            await self.whatsapp.send_text(
+                owner,
+                f"InboxPilot online. {window_status(db)}. "
+                "Say 'rebuild categories' to run rebuild categories.",
+            )
+            return
         size = 9 if len(categories) > 10 else 10
         start = page * size
         shown = categories[start : start + size]

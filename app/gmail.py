@@ -77,7 +77,7 @@ class GmailClient:
             )
         except HttpError as error:
             if getattr(error.resp, "status", None) == 404:
-                return self.fetch_recent()
+                return self.fetch_recent(limit=20, newer_than_days=2)
             raise
 
         ids = {
@@ -87,12 +87,13 @@ class GmailClient:
         }
         return [self.get_message(message_id) for message_id in ids]
 
-    def fetch_recent(self, limit: int = 50) -> list[ParsedMessage]:
+    def fetch_recent(self, limit: int = 50, newer_than_days: int | None = None) -> list[ParsedMessage]:
         """Fetch recent message metadata and bodies as a history-expiry fallback."""
 
-        response = (
-            self.service.users().messages().list(userId="me", maxResults=limit).execute()
-        )
+        kwargs = {"userId": "me", "maxResults": limit}
+        if newer_than_days is not None:
+            kwargs["q"] = f"newer_than:{newer_than_days}d"
+        response = self.service.users().messages().list(**kwargs).execute()
         return [self.get_message(item["id"]) for item in response.get("messages", [])[:limit]]
 
     def get_message(self, message_id: str) -> ParsedMessage:

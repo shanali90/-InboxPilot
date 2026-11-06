@@ -34,6 +34,17 @@ def _base_url() -> str:
     return value.rstrip("/")
 
 
+def _read_secret(env_name: str, prompt: str) -> tuple[str, str]:
+    value = os.environ.get(env_name)
+    source = "environment" if value is not None else "prompt"
+    if value is None:
+        value = getpass(prompt)
+    value = value.strip().strip("\"'").strip()
+    value = "".join(value.splitlines()).strip()
+    print(f"{env_name}: length={len(value)} source={source}")
+    return value, source
+
+
 def _status(client: httpx.Client, base_url: str, cron_secret: str) -> dict:
     endpoint_path = "/cron/status"
     response = client.get(
@@ -45,6 +56,27 @@ def _status(client: httpx.Client, base_url: str, cron_secret: str) -> dict:
     if not isinstance(payload, dict):
         raise ValueError("status response was not an object")
     return payload
+
+
+def _status_with_retry(
+    client: httpx.Client, base_url: str, cron_secret: str
+) -> dict:
+    for attempt in range(2):
+        try:
+            return _status(client, base_url, cron_secret)
+        except (httpx.ConnectError, httpx.TimeoutException):
+            if attempt:
+                print(
+                    "Connection timed out after the automatic retry; "
+                    "the Render server may still be asleep or unavailable."
+                )
+                raise
+            print(
+                "Connection timed out or the server may be asleep; "
+                "retrying once in 20 seconds."
+            )
+            time.sleep(20)
+    raise RuntimeError("status request failed")
 
 
 def _raise_for_status(response: httpx.Response, endpoint_path: str) -> None:
@@ -162,15 +194,32 @@ def _what_to_fix(payload: dict) -> None:
                     fixes.append("reply_failed Meta error 131030: add and verify your number on Meta API Setup")
                 elif status == 404 or code == 100:
                     fixes.append("reply_failed 404 or Meta error 100: check WHATSAPP_PHONE_NUMBER_ID")
+                else:
+                    fixes.append("reason code reply_failed: check the safe HTTP status and Meta error code in Render")
             elif reason in {"gmail_token_missing", "gmail_token_decrypt_failed"}:
                 fixes.append("Gmail token issue: run scripts/push_token_to_db.py and verify FERNET_KEY in Render")
             elif reason == "gemini_error":
                 fixes.append("reason code gemini_error: check GEMINI_API_KEY, GEMINI_MODEL, quota, and API availability")
+            elif reason in {"reply_handler_failed", "whatsapp_unreachable"}:
+                fixes.append(f"reason code {reason}: check the deployed webhook logs and WhatsApp API availability")
+            elif reason == "signature_missing":
+                fixes.append("reason code signature_missing: configure Meta to send X-Hub-Signature-256")
+            elif reason == "bad_json":
+                fixes.append("reason code bad_json: check the Meta webhook payload and deployment version")
+            elif reason == "unsupported_type":
+                fixes.append("reason code unsupported_type: send a text message or supported WhatsApp interaction")
+            elif reason == "status_update_ignored":
+                fixes.append("reason code status_update_ignored: this is a delivery status, not an incoming message")
         if not any(
             isinstance(event, dict) and event.get("event_type") == "webhook"
             for event in events
         ):
             fixes.append("no webhook events: check Meta webhook verification and that the messages field is subscribed")
+    if payload.get("requests_received") == 0:
+        fixes.append(
+            "Meta is not delivering messages: check the webhook is verified, the messages field is subscribed, "
+            "and that I am messaging the WhatsApp test number from the number added as a recipient."
+        )
 
     started = _parse_timestamp(payload.get("app_started_at"))
     loaded = _parse_timestamp(payload.get("config_loaded_at"))
@@ -196,8 +245,10 @@ def _parse_timestamp(value: object) -> datetime | None:
 
 def _send_test_webhook(client: httpx.Client, base_url: str) -> None:
     print("WARNING: this sends a real reply to your phone if the deployment works.")
-    app_secret = getpass("WhatsApp App Secret (hidden): ")
-    owner_number = getpass("Owner WhatsApp number (hidden): ")
+    app_secret, _ = _read_secret("WHATSAPP_APP_SECRET", "WhatsApp App Secret (hidden): ")
+    owner_number, _ = _read_secret(
+        "OWNER_WHATSAPP_NUMBER_TEST", "Owner WhatsApp number (hidden): "
+    )
     body = json.dumps(
         {
             "entry": [
@@ -232,13 +283,49 @@ def _send_test_webhook(client: httpx.Client, base_url: str) -> None:
     time.sleep(10)
 
 
+def _selftest(client: httpx.Client, base_url: str, cron_secret: str) -> None:
+    response = client.post(
+        f"{base_url}/cron/selftest/whatsapp",
+        headers={"X-Cron-Secret": cron_secret},
+    )
+    _raise_for_status(response, "/cron/selftest/whatsapp")
+    result = response.json()
+    print(
+        "Self-test: "
+        f"attempted_mode={result.get('attempted_mode', 'unknown')} "
+        f"http_status={result.get('http_status', 'unknown')} "
+        f"meta_error_code={result.get('meta_error_code', 'unknown')} "
+        f"ok={result.get('ok', False)}"
+    )
+    if result.get("ok") is True:
+        print("What to fix: outbound WhatsApp sending works.")
+        return
+    status = result.get("http_status")
+    code = result.get("meta_error_code")
+    if status in {401, 403} or code == 190:
+        advice = "WhatsApp token invalid or expired; use the permanent System User token"
+    elif code == 131030:
+        advice = "my number is not on the recipient list; add and verify it in Meta API Setup"
+    elif status == 404 or code == 100:
+        advice = "wrong WHATSAPP_PHONE_NUMBER_ID"
+    elif code == 131047:
+        advice = "send 'hi' to the bot first or approve a template"
+    else:
+        advice = "check Render Logs and the Meta WhatsApp API configuration"
+    print(f"What to fix: {advice}")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--send-test-webhook", action="store_true")
+    parser.add_argument("--selftest", action="store_true")
     args = parser.parse_args()
     try:
         base_url = _base_url()
-        cron_secret = getpass("Cron secret (hidden): ")
+        cron_secret, _ = _read_secret("CRON_SECRET", "Cron secret (hidden): ")
+        if not cron_secret:
+            print("CRON_SECRET is empty; provide it through the prompt or environment.")
+            return 1
         timeout = httpx.Timeout(10.0)
         with httpx.Client(timeout=timeout) as client:
             deadline = time.monotonic() + 90
@@ -270,7 +357,9 @@ def main() -> int:
 
             if args.send_test_webhook:
                 _send_test_webhook(client, base_url)
-            payload = _status(client, base_url, cron_secret)
+            if getattr(args, "selftest", False):
+                _selftest(client, base_url, cron_secret)
+            payload = _status_with_retry(client, base_url, cron_secret)
             _print_status(payload)
             _what_to_fix(payload)
         return 0
