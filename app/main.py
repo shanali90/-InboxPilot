@@ -1,13 +1,14 @@
 import json
 import logging
 import hmac
+from datetime import datetime, timezone
 
 from fastapi import FastAPI
 from fastapi import Depends, Header, HTTPException
 
 from app.config import Settings, get_settings
 from app.db import SessionLocal, connect_with_retry, engine, ensure_schema
-from app.diagnostics import deployment_status
+from app.diagnostics import deployment_status, recent_events
 from app.whatsapp.webhook import router as whatsapp_router
 from app.poll import router as poll_router
 
@@ -50,8 +51,15 @@ def cron_ping(
 def cron_status(
     x_cron_secret: str | None = Header(default=None),
     settings: Settings = Depends(get_settings),
-) -> dict[str, bool]:
+) -> dict[str, object]:
     expected = settings.cron_secret.get_secret_value()
     if not x_cron_secret or not hmac.compare_digest(x_cron_secret, expected):
         raise HTTPException(status_code=403, detail="invalid cron secret")
-    return deployment_status(settings, engine, SessionLocal)
+    result: dict[str, object] = deployment_status(settings, engine, SessionLocal)
+    try:
+        with SessionLocal() as db:
+            result["recent_events"] = recent_events(db)
+    except Exception:
+        result["recent_events"] = []
+    result["current_utc"] = datetime.now(timezone.utc).isoformat()
+    return result

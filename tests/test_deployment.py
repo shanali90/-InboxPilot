@@ -7,6 +7,7 @@ from sqlalchemy.orm import sessionmaker
 
 from app.config import Settings
 from app.db import Base
+from app.diagnostics import MAX_RECENT_EVENTS, deployment_status, recent_events, record_recent_event
 from app.gmail_auth import _client_config, _fernet, load_gmail_credentials
 from app.models import AppState
 from app.poll import _record_poll_failure
@@ -162,3 +163,53 @@ def test_push_token_reports_missing_local_token(monkeypatch, capsys, tmp_path: P
 
     assert push_token_to_db.main(tmp_path / "missing.bin") == 1
     assert "Error: no local token found" in capsys.readouterr().out
+
+
+def test_recent_events_are_trimmed_and_contain_no_sensitive_fields() -> None:
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+
+    with factory() as db:
+        for index in range(MAX_RECENT_EVENTS + 5):
+            record_recent_event("poll", f"reason_{index}", db=db)
+            db.commit()
+        events = recent_events(db)
+
+    assert len(events) == MAX_RECENT_EVENTS
+    assert events[0]["reason_code"] == "reason_5"
+    assert all(
+        set(event) <= {"timestamp_utc", "event_type", "reason_code", "status_code", "meta_error_code"}
+        for event in events
+    )
+    serialized = str(events)
+    assert "phone" not in serialized
+    assert "token" not in serialized
+    assert "message" not in serialized
+
+
+def test_deployment_status_returns_boolean_checks() -> None:
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    settings = Settings(
+        _env_file=None,
+        **values(
+            GMAIL_CLIENT_SECRETS_JSON=(
+                '{"installed":{"token_uri":"https://oauth",'
+                '"client_id":"id","client_secret":"secret"}}'
+            )
+        ),
+    )
+
+    result = deployment_status(settings, engine, factory)
+
+    assert result["database_reachable"] is True
+    assert result["tables_present"] is True
+    assert result["gmail_credentials_json_present_and_valid"] is True
+    assert result["whatsapp_mode"] == "simulate"
+    assert all(
+        isinstance(value, bool)
+        for key, value in result.items()
+        if key != "whatsapp_mode"
+    )

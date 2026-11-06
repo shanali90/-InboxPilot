@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from datetime import datetime, timezone
 import json
 from typing import Any
 
 from sqlalchemy import inspect, text
+from sqlalchemy.orm import Session
 
 from app.gmail_auth import _client_config, _fernet
 
@@ -30,6 +32,71 @@ REQUIRED_TABLES = {
     "outbox",
     "processed_events",
 }
+RECENT_EVENTS_KEY = "recent_events"
+MAX_RECENT_EVENTS = 30
+
+
+def record_recent_event(
+    event_type: str,
+    reason_code: str,
+    *,
+    db: Session | None = None,
+    status_code: int | None = None,
+    meta_error_code: int | None = None,
+) -> None:
+    event: dict[str, Any] = {
+        "timestamp_utc": datetime.now(timezone.utc).isoformat(),
+        "event_type": event_type,
+        "reason_code": reason_code,
+    }
+    if reason_code == "reply_failed":
+        if status_code is not None:
+            event["status_code"] = status_code
+        if meta_error_code is not None:
+            event["meta_error_code"] = meta_error_code
+
+    owns_session = db is None
+    if owns_session:
+        from app.db import SessionLocal
+
+        db = SessionLocal()
+    try:
+        state = db.get(_app_state_model(), RECENT_EVENTS_KEY)
+        try:
+            events = json.loads(state.value) if state is not None else []
+        except json.JSONDecodeError:
+            events = []
+        if not isinstance(events, list):
+            events = []
+        events.append(event)
+        events = events[-MAX_RECENT_EVENTS:]
+        value = json.dumps(events, separators=(",", ":"))
+        if state is None:
+            db.add(_app_state_model()(key=RECENT_EVENTS_KEY, value=value))
+        else:
+            state.value = value
+        if owns_session:
+            db.commit()
+    finally:
+        if owns_session:
+            db.close()
+
+
+def recent_events(db: Session) -> list[dict[str, Any]]:
+    state = db.get(_app_state_model(), RECENT_EVENTS_KEY)
+    if state is None:
+        return []
+    try:
+        events = json.loads(state.value)
+    except json.JSONDecodeError:
+        return []
+    return events[-MAX_RECENT_EVENTS:] if isinstance(events, list) else []
+
+
+def _app_state_model():
+    from app.models import AppState
+
+    return AppState
 
 
 def deployment_status(
@@ -38,13 +105,13 @@ def deployment_status(
     session_factory: Callable[[], Any],
     *,
     allow_file_credentials: bool = True,
-) -> dict[str, bool]:
+) -> dict[str, bool | str]:
     result = {
         key: False
         for key in STATUS_KEYS
     }
     result.update(
-        whatsapp_mode=settings.whatsapp_mode == "live",
+        whatsapp_mode=settings.whatsapp_mode,
         dry_run=settings.dry_run,
         owner_number_configured=bool(settings.owner_whatsapp_number.strip()),
         whatsapp_token_present=bool(settings.whatsapp_token.get_secret_value().strip()),

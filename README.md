@@ -123,6 +123,22 @@ debugging a poll:
 .venv\Scripts\python.exe scripts\check_deployment_state.py
 ```
 
+For a deployed Render service, use the interactive live check. It asks for the
+base URL and secrets without echoing them or accepting them as command-line
+arguments:
+
+```powershell
+.venv\Scripts\python.exe scripts\check_live.py
+```
+
+To send a signed synthetic `hi` webhook and verify the resulting reply
+reason codes, add `--send-test-webhook`. This can send a real WhatsApp reply
+to the owner’s phone if the deployment is configured correctly:
+
+```powershell
+.venv\Scripts\python.exe scripts\check_live.py --send-test-webhook
+```
+
 The status values are booleans only. `database_reachable` and `tables_present`
 cover Neon connectivity and schema. `gmail_credentials_json_present_and_valid`
 checks the OAuth client JSON, while `gmail_token_present_in_db` and

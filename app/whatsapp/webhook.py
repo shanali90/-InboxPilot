@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
 from app.db import SessionLocal, ensure_schema, get_db
+from app.diagnostics import record_recent_event
 from app.models import AppState, Outbox, ProcessedEvent
 from app.whatsapp.client import WhatsAppClient
 
@@ -67,12 +68,14 @@ async def receive_webhook(
     signature = request.headers.get("x-hub-signature-256", "")
     if not signature:
         logger.info("whatsapp reason_code=signature_missing")
+        _record_webhook_event("signature_missing")
         raise HTTPException(status_code=403, detail="invalid signature")
     expected = "sha256=" + hmac.new(
         settings.whatsapp_app_secret.get_secret_value().encode(), body, hashlib.sha256
     ).hexdigest()
     if not hmac.compare_digest(signature, expected):
         logger.info("whatsapp reason_code=signature_invalid")
+        _record_webhook_event("signature_invalid")
         raise HTTPException(status_code=403, detail="invalid signature")
     try:
         payload = json.loads(body)
@@ -81,6 +84,7 @@ async def receive_webhook(
     if not isinstance(payload, dict):
         raise HTTPException(status_code=400, detail="malformed payload")
     logger.info("whatsapp reason_code=parsed_ok")
+    _record_webhook_event("parsed_ok")
     background_tasks.add_task(process_payload, payload, settings)
     return {"status": "ok"}
 
@@ -93,12 +97,18 @@ async def process_payload(payload: dict[str, Any], settings: Settings | None = N
             events = extract_events(payload)
             if not events:
                 logger.info("whatsapp reason_code=unsupported_type")
+                record_recent_event("webhook", "unsupported_type", db=db)
+                db.commit()
             for event in events:
                 if not _is_owner(event.sender, settings.owner_whatsapp_number):
                     logger.info("whatsapp reason_code=not_owner")
+                    record_recent_event("webhook", "not_owner", db=db)
+                    db.commit()
                     continue
                 if not _claim_event(db, event.message_id):
                     logger.info("whatsapp reason_code=duplicate")
+                    record_recent_event("webhook", "duplicate", db=db)
+                    db.commit()
                     continue
                 _set_state(db, "last_user_message_at", datetime.now(timezone.utc).isoformat())
                 db.flush()
@@ -109,12 +119,22 @@ async def process_payload(payload: dict[str, Any], settings: Settings | None = N
 
                     await BotRouter(settings=settings).handle(event)
                     logger.info("whatsapp reason_code=reply_sent")
+                    record_recent_event("webhook", "reply_sent", db=db)
+                    db.commit()
                 except Exception as error:
                     db.rollback()
+                    status_code = getattr(error, "status_code", None)
+                    meta_error_code = getattr(error, "error_code", None)
                     logger.warning(
                         "whatsapp reason_code=reply_failed status_code=%s meta_error_code=%s",
-                        getattr(error, "status_code", "unavailable"),
-                        getattr(error, "error_code", "unavailable"),
+                        status_code if status_code is not None else "unavailable",
+                        meta_error_code if meta_error_code is not None else "unavailable",
+                    )
+                    record_recent_event(
+                        "webhook",
+                        "reply_failed",
+                        status_code=status_code if isinstance(status_code, int) else None,
+                        meta_error_code=meta_error_code if isinstance(meta_error_code, int) else None,
                     )
     except Exception as error:
         logger.error(
@@ -272,3 +292,10 @@ def _sender_hash(sender: str, settings: Settings | None = None) -> str:
         _normalize_number(sender).encode(),
         hashlib.sha256,
     ).hexdigest()[:16]
+
+
+def _record_webhook_event(reason_code: str) -> None:
+    try:
+        record_recent_event("webhook", reason_code)
+    except Exception:
+        logger.warning("whatsapp_event_store_failed exception_class=database_error")

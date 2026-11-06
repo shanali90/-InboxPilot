@@ -16,6 +16,7 @@ from sqlalchemy import select
 from app.categorizer import classify_email
 from app.config import Settings, get_settings
 from app.db import SessionLocal, ensure_schema
+from app.diagnostics import record_recent_event
 from app.gmail import GmailClient, ParsedMessage
 from app.gmail_auth import (
     GmailCredentialsInvalidError,
@@ -219,7 +220,9 @@ async def cron_poll(
     _last_poll = now
     request_id = secrets.token_hex(8)
     try:
-        return await poll_once(settings)
+        result = await poll_once(settings)
+        _record_poll_event("poll_ok")
+        return result
     except Exception as error:
         reason_code = _poll_reason(error)
         status_code = {
@@ -239,6 +242,7 @@ async def cron_poll(
             type(error).__name__,
             request_id,
         )
+        _record_poll_event(reason_code)
         return JSONResponse(
             status_code=status_code,
             content={"status": "error", "reason_code": reason_code, "request_id": request_id},
@@ -263,3 +267,10 @@ def _poll_reason(error: Exception) -> str:
     if isinstance(error, GeminiFailure) or error.__class__.__module__.startswith("app.llm"):
         return "gemini_error"
     return "unknown"
+
+
+def _record_poll_event(reason_code: str) -> None:
+    try:
+        record_recent_event("poll", reason_code)
+    except Exception:
+        logger.warning("poll_event_store_failed exception_class=database_error")

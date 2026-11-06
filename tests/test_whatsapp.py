@@ -81,6 +81,14 @@ def test_owner_number_normalization_rejects_other_numbers() -> None:
     assert not _is_owner("+923001234567", "03001234568")
 
 
+def test_live_check_builds_meta_signature() -> None:
+    from scripts.check_live import build_signature
+
+    assert build_signature("app-secret", b'{"ok":true}') == (
+        "sha256=322bc77012ced85996cf73b01ca29037406e06779925f7b8de123f64fdd16add"
+    )
+
+
 @pytest.mark.asyncio
 async def test_meta_limits_are_enforced() -> None:
     client = WhatsAppClient(settings())
