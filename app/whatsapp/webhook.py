@@ -5,6 +5,8 @@ import hmac
 import json
 import logging
 import re
+import threading
+import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -24,7 +26,12 @@ from app.whatsapp.client import WhatsAppClient
 router = APIRouter()
 logger = logging.getLogger(__name__)
 MAX_BODY_SIZE = 256 * 1024
+MAX_MESSAGE_SIZE = 4096
+WEBHOOK_RATE_LIMIT = 60
+WEBHOOK_RATE_WINDOW_SECONDS = 60.0
 WINDOW = timedelta(hours=24)
+_rate_limit_lock = threading.Lock()
+_rate_limit_windows: dict[str, list[float]] = {}
 
 
 @dataclass(frozen=True)
@@ -83,6 +90,11 @@ async def receive_webhook(
         logger.info("whatsapp reason_code=signature_invalid")
         _record_webhook_event("signature_invalid")
         raise HTTPException(status_code=403, detail="invalid signature")
+    client_host = request.client.host if request.client else "unknown"
+    if not _allow_webhook_request(client_host):
+        logger.info("whatsapp reason_code=rate_limited")
+        _record_webhook_event("rate_limited")
+        raise HTTPException(status_code=429, detail="webhook rate limited")
     try:
         payload = json.loads(body)
     except (UnicodeDecodeError, json.JSONDecodeError):
@@ -211,10 +223,10 @@ def extract_events(payload: dict[str, Any]) -> list[IncomingEvent]:
                 kind = message.get("type")
                 if kind == "text" and isinstance(message.get("text"), dict):
                     text = message["text"].get("body")
-                    if isinstance(text, str):
+                    if isinstance(text, str) and len(text) <= MAX_MESSAGE_SIZE:
                         events.append(IncomingEvent(message["id"], message["from"], "text", text))
                     else:
-                        logger.info("whatsapp reason_code=unsupported_type")
+                        logger.info("whatsapp reason_code=message_too_large")
                 elif kind == "interactive" and isinstance(message.get("interactive"), dict):
                     interactive = message["interactive"]
                     reply = interactive.get("list_reply") or interactive.get("button_reply")
@@ -317,6 +329,19 @@ def _recent(value: str | None) -> bool:
     if timestamp.tzinfo is None:
         timestamp = timestamp.replace(tzinfo=timezone.utc)
     return datetime.now(timezone.utc) - timestamp < WINDOW
+
+
+def _allow_webhook_request(client_host: str) -> bool:
+    now = time.monotonic()
+    cutoff = now - WEBHOOK_RATE_WINDOW_SECONDS
+    with _rate_limit_lock:
+        timestamps = [timestamp for timestamp in _rate_limit_windows.get(client_host, []) if timestamp > cutoff]
+        if len(timestamps) >= WEBHOOK_RATE_LIMIT:
+            _rate_limit_windows[client_host] = timestamps
+            return False
+        timestamps.append(now)
+        _rate_limit_windows[client_host] = timestamps
+        return True
 
 
 def _normalize_number(value: str) -> str:

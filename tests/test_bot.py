@@ -2,6 +2,7 @@ import asyncio
 import hashlib
 from datetime import datetime, timezone
 
+import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -47,6 +48,11 @@ class FakeGemini:
     def generate(self, prompt, response_model):
         self.prompts.append(prompt)
         return DraftResponse(draft="Thanks, I will review this.")
+
+
+class BrokenGemini:
+    def generate(self, prompt, response_model):
+        raise RuntimeError("provider unavailable")
 
 
 def test_menu_email_mapping_and_dry_run_reply(monkeypatch):
@@ -206,6 +212,7 @@ def test_edit_instruction_updates_draft_and_returns_actions(monkeypatch):
         state.awaiting_edit = True
         state.edit_email_id = email.id
         db.commit()
+        draft_id = draft.id
     router = BotRouter(_settings(), FakeGmail(None), FakeGemini())
 
     asyncio.run(
@@ -219,6 +226,135 @@ def test_edit_instruction_updates_draft_and_returns_actions(monkeypatch):
         "Edit",
         "Cancel",
     }
+    assert "<ORIGINAL_EMAIL>" in router.gemini.prompts[-1]
+    with Session(engine) as db:
+        assert db.get(Draft, draft_id).body != "Initial draft"
+
+
+def test_failed_edit_applies_deterministic_fallback(monkeypatch):
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    monkeypatch.setattr("app.bot.router.SessionLocal", factory)
+    simulated_messages.clear()
+    with Session(engine) as db:
+        email = Email(
+            gmail_message_id="edit-failure",
+            gmail_thread_id="thread",
+            sender="Sender <sender@example.com>",
+            subject="Project update",
+            snippet="Please review.",
+            body="Please review and reply.",
+        )
+        db.add(email)
+        db.flush()
+        from app.bot.router import _state
+        state = _state(db, "+1234567890")
+        draft = Draft(
+            email_id=email.id,
+            body="Keep this draft",
+            body_hash=hashlib.sha256(b"Keep this draft").hexdigest(),
+            recipient="sender@example.com",
+        )
+        db.add(draft)
+        db.flush()
+        state.pending_draft_id = draft.id
+        state.awaiting_edit = True
+        db.commit()
+        draft_id = draft.id
+    router = BotRouter(_settings(), FakeGmail(None), BrokenGemini())
+
+    asyncio.run(
+        router.handle(IncomingEvent("1", "+1234567890", "text", "Make it shorter"))
+    )
+
+    with Session(engine) as db:
+        new_body = db.get(Draft, draft_id).body
+        assert new_body != "Keep this draft"
+        assert "Best regards" in new_body
+
+
+@pytest.mark.parametrize(
+    ("instruction", "expected"),
+    [
+        ("Ha Kam kare payo baba", "Ha Kam kare payo baba"),
+        ('Make it "ha Kam kare pYo baba"', "ha Kam kare pYo baba"),
+    ],
+)
+def test_edit_applies_custom_message(monkeypatch, instruction, expected):
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    monkeypatch.setattr("app.bot.router.SessionLocal", factory)
+    simulated_messages.clear()
+    with Session(engine) as db:
+        email = Email(
+            gmail_message_id=f"custom-{expected}",
+            gmail_thread_id="thread",
+            sender="Shan Ali <shan@example.com>",
+            subject="Testing purposes",
+            body="Original context",
+        )
+        db.add(email)
+        db.flush()
+        from app.bot.router import _state
+        state = _state(db, "+1234567890")
+        draft = Draft(
+            email_id=email.id,
+            body="Initial template",
+            body_hash=hashlib.sha256(b"Initial template").hexdigest(),
+            recipient="shan@example.com",
+        )
+        db.add(draft)
+        db.flush()
+        state.pending_draft_id = draft.id
+        state.awaiting_edit = True
+        db.commit()
+        draft_id = draft.id
+    asyncio.run(BotRouter(_settings(), FakeGmail(None), BrokenGemini()).handle(
+        IncomingEvent("custom", "+1234567890", "text", instruction)
+    ))
+    with Session(engine) as db:
+        assert expected in db.get(Draft, draft_id).body
+
+
+def test_edit_shorter_shortens_existing_draft(monkeypatch):
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    monkeypatch.setattr("app.bot.router.SessionLocal", factory)
+    simulated_messages.clear()
+    old_body = "Hello Shan Ali,\n\nThis is the first sentence. This is extra detail.\n\nBest regards"
+    with Session(engine) as db:
+        email = Email(
+            gmail_message_id="shorter",
+            gmail_thread_id="thread",
+            sender="Shan Ali <shan@example.com>",
+            subject="Testing purposes",
+            body="Original context",
+        )
+        db.add(email)
+        db.flush()
+        from app.bot.router import _state
+        state = _state(db, "+1234567890")
+        draft = Draft(
+            email_id=email.id,
+            body=old_body,
+            body_hash=hashlib.sha256(old_body.encode()).hexdigest(),
+            recipient="shan@example.com",
+        )
+        db.add(draft)
+        db.flush()
+        state.pending_draft_id = draft.id
+        state.awaiting_edit = True
+        db.commit()
+        draft_id = draft.id
+    asyncio.run(BotRouter(_settings(), FakeGmail(None), BrokenGemini()).handle(
+        IncomingEvent("shorter", "+1234567890", "text", "make it shorter")
+    ))
+    with Session(engine) as db:
+        new_body = db.get(Draft, draft_id).body
+        assert len(new_body) < len(old_body)
 
 
 def test_natural_question_gets_helpful_response(monkeypatch):

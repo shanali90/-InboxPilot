@@ -1,6 +1,9 @@
 # InboxPilot
 
-InboxPilot is a self-hosted Gmail-to-WhatsApp assistant for secure inbox triage.
+**Author and system architect:** Zulqarnain Hyder (Shan Ali)
+
+InboxPilot is a self-hosted Gmail-to-WhatsApp assistant for secure inbox triage,
+designed and implemented by Zulqarnain Hyder (Shan Ali).
 It fetches unread Gmail messages, stores their full text in SQLite or PostgreSQL,
 classifies them into ten practical categories, and sends owner-only WhatsApp
 notifications. Reply drafting is human-in-the-loop: a draft is shown first and
@@ -78,6 +81,10 @@ The project expects Python 3.12 or newer, PowerShell, and the checked-in depende
    ```
 
 5. Check `http://127.0.0.1:8000/health`.
+
+For reviewer setup, use `WHATSAPP_MODE=simulate`, `DRY_RUN=true`, and safe local
+dummy values first. Configure Gmail, Gemini, Meta WhatsApp, PostgreSQL, and
+Render only when the local tests and simulated approval flow pass.
 
 Configuration is loaded through Pydantic Settings. The application does not print or log secret values. `GEMINI_MODEL` remains configurable through the environment and is never hardcoded.
 

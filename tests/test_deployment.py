@@ -51,6 +51,16 @@ def test_real_send_requires_explicit_allow() -> None:
     assert settings.allow_real_send
 
 
+def test_cors_origins_are_explicit_http_origins() -> None:
+    settings = Settings(
+        _env_file=None,
+        **values(CORS_ALLOWED_ORIGINS="https://example.com, http://localhost:3000"),
+    )
+    assert settings.cors_allowed_origins == "https://example.com,http://localhost:3000"
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, **values(CORS_ALLOWED_ORIGINS="*"))
+
+
 def test_gmail_token_loads_from_database(monkeypatch, tmp_path: Path) -> None:
     engine = create_engine("sqlite://")
     Base.metadata.create_all(engine)

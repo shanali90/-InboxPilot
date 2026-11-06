@@ -76,6 +76,9 @@ class Settings(BaseSettings):
         default="en_US", validation_alias="WHATSAPP_TEMPLATE_LANG"
     )
     allow_real_send: bool = Field(default=False, validation_alias="ALLOW_REAL_SEND")
+    cors_allowed_origins: str = Field(
+        default="", validation_alias="CORS_ALLOWED_ORIGINS"
+    )
 
     @field_validator(
         "gemini_api_key",
@@ -113,6 +116,17 @@ class Settings(BaseSettings):
         if value not in {"simulate", "live"}:
             raise ValueError("WHATSAPP_MODE must be simulate or live")
         return value
+
+    @field_validator("cors_allowed_origins")
+    @classmethod
+    def validate_cors_allowed_origins(cls, value: str) -> str:
+        origins = [origin.strip() for origin in value.split(",") if origin.strip()]
+        if "*" in origins:
+            raise ValueError("CORS_ALLOWED_ORIGINS must not contain '*'")
+        for origin in origins:
+            if not origin.startswith(("http://", "https://")):
+                raise ValueError("CORS_ALLOWED_ORIGINS entries must be HTTP(S) origins")
+        return ",".join(origins)
 
     @model_validator(mode="after")
     def validate_real_send_gate(self) -> "Settings":

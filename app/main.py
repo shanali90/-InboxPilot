@@ -3,8 +3,9 @@ import logging
 import hmac
 from datetime import datetime, timedelta, timezone
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi import Depends, Header, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import Settings, get_settings
 from app.db import SessionLocal, connect_with_retry, engine, ensure_schema
@@ -13,7 +14,39 @@ from app.whatsapp.webhook import router as whatsapp_router
 from app.whatsapp.client import WhatsAppClient, WhatsAppSendError
 from app.poll import router as poll_router
 
-app = FastAPI()
+app = FastAPI(debug=False)
+settings_for_middleware = get_settings()
+cors_origins = [
+    origin
+    for origin in settings_for_middleware.cors_allowed_origins.split(",")
+    if origin
+]
+if cors_origins:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=cors_origins,
+        allow_credentials=False,
+        allow_methods=["GET", "POST"],
+        allow_headers=["*"],
+    )
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    response.headers.setdefault(
+        "Permissions-Policy", "camera=(), microphone=(), geolocation=()"
+    )
+    response.headers.setdefault(
+        "Content-Security-Policy",
+        "default-src 'none'; frame-ancestors 'none'; base-uri 'none'",
+    )
+    return response
+
+
 app.include_router(whatsapp_router)
 app.include_router(poll_router)
 logger = logging.getLogger(__name__)

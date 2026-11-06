@@ -1,8 +1,27 @@
 # InboxPilot End-to-End Build Guide
 
+**Author and system architect:** Zulqarnain Hyder (Shan Ali)
+
 This guide describes a complete deployment using placeholders only. Never commit
 `.env`, OAuth client files, encrypted token files, database exports, or raw
 tokens. Keep `DRY_RUN=true` until the approval workflow has been tested.
+
+## Reviewer quick start
+
+Use the repository's safe simulation before connecting any service:
+
+```powershell
+python -m venv .venv
+.venv\Scripts\python.exe -m pip install -r requirements.txt
+Copy-Item .env.example .env
+.venv\Scripts\python.exe -m pytest -q
+.venv\Scripts\python.exe scripts\secret_scan.py
+.venv\Scripts\python.exe scripts\simulate_flow.py
+```
+
+Keep all `.env` values as local secrets. The tracked `.env.example` contains
+only empty or non-sensitive placeholders. The full deployment below is optional
+and should be performed only after the simulated workflow succeeds.
 
 ## Prerequisites and local setup
 

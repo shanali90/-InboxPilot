@@ -1,8 +1,14 @@
 # InboxPilot Internship Submission
 
+**Author and system architect:** Zulqarnain Hyder (Shan Ali)
+
 ## Project title
 
 **InboxPilot: Secure Gmail Triage and WhatsApp Productivity Assistant**
+
+This submission package is authored and architected by Zulqarnain Hyder (Shan
+Ali). Reviewers can run it safely with simulated WhatsApp delivery and dry-run
+Gmail approvals before configuring any external credentials.
 
 ## Problem statement
 
@@ -68,6 +74,9 @@ The owner can also issue `poll` or `sync` from WhatsApp.
 - Poll failure reason codes, bounded polling, idempotency, and safe diagnostics.
 - Logs and status responses exclude token values, message bodies, phone numbers,
   and credential-bearing URLs.
+- HTTP responses include defensive security headers, optional CORS is restricted
+  to explicitly configured HTTP(S) origins, and signed webhook requests are
+  rate limited with bounded message and edit-input sizes.
 
 ## Automated test suite and verification summary
 
@@ -87,3 +96,13 @@ The expected result is a passing test suite and a `PASS` result from the secret
 scanner. Before submission, inspect `git status --short` and confirm no
 environment files, credential files, token files, database files, or temporary
 test directories are staged.
+
+## Reviewer setup
+
+1. Install Python 3.12 or newer and create `.venv`.
+2. Install `requirements.txt`, copy `.env.example` to `.env`, and use only
+   local dummy values with `WHATSAPP_MODE=simulate` and `DRY_RUN=true`.
+3. Run the test and secret-scan commands above.
+4. Run `scripts\simulate_flow.py` to inspect the end-to-end draft approval flow.
+5. For a hosted review, follow [END_TO_END_BUILD_GUIDE.md](END_TO_END_BUILD_GUIDE.md)
+   and add secrets only through the deployment provider.
